@@ -4,11 +4,11 @@
 
 ## 第一阶段：工程底座与 Look-Dev 3D 视觉舞台
 
-- [ ] T-01 初始化工程骨架、R3F 依赖与移动端视口 · [2026-12-05-starlight-jelly-island-design.md §1](../specs/2026-12-05-starlight-jelly-island-design.md#1-架构决策与技术栈选型) · 2h
+- [x] T-01 初始化工程骨架、R3F 依赖与移动端视口 · [2026-12-05-starlight-jelly-island-design.md §1](../specs/2026-12-05-starlight-jelly-island-design.md#1-架构决策与技术栈选型) · 2h
   验收：运行 `npx tsc --noEmit` 与 `npm run build` 零报错，确认 `index.html` 已配置 `viewport-fit=cover` 与安全区样式。
-- [ ] T-02 实现单文件配置中心与 Zustand 持久化状态 · [2026-12-05-starlight-jelly-island-design.md §5](../specs/2026-12-05-starlight-jelly-island-design.md#5-单文件个性化配置与状态存储契约) · 2h
+- [x] T-02 实现单文件配置中心与 Zustand 持久化状态 · [2026-12-05-starlight-jelly-island-design.md §5](../specs/2026-12-05-starlight-jelly-island-design.md#5-单文件个性化配置与状态存储契约) · 2h
   验收：运行 `npm test` 验证 `giftConfig` 结构完整、密信暗号/跨年解锁规则、愿望与兑换券 `localStorage` 读写及错误码契约全部通过。
-- [ ] T-03 实现三层群岛路径图 BFS 寻路与阻断算法 · [2026-12-05-starlight-jelly-island-design.md §3](../specs/2026-12-05-starlight-jelly-island-design.md#3-路径图寻路与运镜契约) · 2h
+- [x] T-03 实现三层群岛路径图 BFS 寻路与阻断算法 · [2026-12-05-starlight-jelly-island-design.md §3](../specs/2026-12-05-starlight-jelly-island-design.md#3-路径图寻路与运镜契约) · 2h
   验收：运行 `npm test` 验证 9 节点连通性、阶梯插值轨迹生成，以及 `bridgeRotated=false` 时访问 `observatory` 正确返回 `blockedByBridge: true`。
 - [ ] T-04 构建果冻海 SSS 波浪 Shader 与双模式极光天空 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
   验收：浏览器预览可见半透明透光果冻海波浪、岸边浪花、海底星砂及圣诞/跨年双色渐变切换，无 WebGL Shader 编译错误。
