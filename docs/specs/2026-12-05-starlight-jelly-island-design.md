@@ -44,30 +44,35 @@
 | `jellySss` | `#9EFFEB` | `#FFE494` |
 | `warmAccent` | `#FFB347` | `#FFD875` |
 
-### 2.2 果冻海（`JellySea`）Shader 契约
-整组微缩群岛坐落于一块半径 `18`、厚度 `2.4`、圆角边缘或圆形水盆边界的立体水体中，顶面采用高细分网格（`PlaneGeometry` / `CircleGeometry` 分段 `>= 96`）配合自定义 `ShaderMaterial`（或 `onBeforeCompile` 扩展物理材质）：
+### 2.2 真·立体果冻海与连续海床契约（复刻 `nano-sun99/island-jelly` 方案）
+放弃不透明平铺水盘；整组场景构建于一块**圆角方形立体果冻水盒**（`BLOCK_SIZE = 24.0`、`BLOCK_RADIUS = 2.2`、`BLOCK_BOTTOM = -4.8`）内，由**连续海底地形网格 + 顶面水体 + 水柱侧壁 + 玻璃亮边 + 地层侧壁**五层共同构成：
 
-- **Uniforms 字段契约**:
-  - `uTime: float` — 连续运行秒数，驱动双层 Gerstner/指数正弦波起伏；
-  - `uAtmosphereMix: float` — `0.0`（圣诞）至 `1.0`（跨年）色彩平滑插值；
-  - `uDeepColor: vec3`、`uShallowColor: vec3`、`uSssColor: vec3` — 深度渐变与波峰次表面散射（SSS）荧光色；
-  - `uFoamColor: vec3` — 岛屿海岸交界线与波尖浪花色（默认 `#E6FFFA`）；
-  - `uLightDir: vec3` — 归一化主逆光方向，用于计算波峰透光 SSS；
-  - `uRippleOrigin: vec2`、`uRippleTime: float` — 当旅人走近东岸或用户点击海面时触发的扩散波纹中心与时间戳；
-  - `uIslandCenters[4]: vec3`（`x, z, radius`）— 用于在片元着色器中计算海岸浅水区亮度提升与柔和浪花环（Shore Foam）。
-- **视觉质量红线**: 波峰须具备明显的**菲涅尔边缘高光**（`pow(1.0 - max(dot(N, V), 0.0), 3.0)`）与**次表面透光感**（`pow(clamp(dot(V, -uLightDir), 0.0, 1.0), 3.5)`），透明度 `alpha` 处于 `0.78–0.92` 区间，水面下方须可见发光海底星砂粒子层以体现果冻体积感。
+1. **连续海床与岛丘网格 (`TerrainMesh`)**：
+   - 将四座岛屿与海底坡面统一采样为连续极坐标高细分网格（`RINGS >= 100, SEGS >= 200`），通过地形高度图 `DataTexture (uTerrain)` 供水面与焦散读取水深 `depth = uWaterLevel - groundY`。
+   - 开启 `castShadow` 与 `receiveShadow`（`PCFSoftShadowMap` 2048×2048），配合程序化生成的 `PMREMGenerator` 环境反射贴图（`scene.environment`），赋予水面与雪坡高光反射。
+2. **真透明顶面果冻海 (`NearSea` Shader)**：
+   - **水深透明度**：`alpha` 随水深从浅水 `0.10` 渐变为深水 `0.44`（叠加菲涅尔反射提升边缘至 `0.85`），直接透视水下的冰雪海床与海底生态；
+   - **玻璃高光与天空反射**：采用 `F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0)` 混合天空反射，叠加 `pow(max(dot(N, H), 0.0), 260.0) * 2.4` 锐利果冻镜面高光与细腻岸线泡沫噪声；
+   - **动态交互**：叠加波纹扩散动画（`uRippleOrigin` / `uRippleTime`）与 `uAtmosphereMix` 双模式色调平滑渐变。
+3. **海床焦散与水柱侧壁 (`Caustics` + `WaterWall` + `BlockRim`)**：
+   - **水下焦散**：贴合水下海床坡面的 `AdditiveBlending` 动态焦散光网；
+   - **立体水柱侧壁 (`WaterWall`)**：沿圆角方形外框向下贴合海床高度的半透明水体立面，直接展示“果冻厚度切面”；
+   - **上下玻璃亮边 (`BlockRim`)**：`ExtrudeGeometry` 圆角框配合 `MeshPhysicalMaterial`（`clearcoat: 1, roughness: 0.16, transparent: true`），形成标志性的果冻切块轮廓。
 
-### 2.3 四座圆润微缩群岛空间布局（告别粗糙棱角）
-拒绝低面数尖锐块体；所有岛基采用**高分段圆润坡面**（`LatheGeometry` 或多层倒角细分网格 + 顶点色渐变：顶部洁白积雪 `#F1F5FA` 柔和过渡到中层冰蓝岩壁 `#465B7E` 与水下暗礁 `#1A2542`）：
+### 2.3 三层立体空间架构与精雕微缩建模
+场景沿垂直方向明确划分为 **上、中、下三层**，确保任何俯仰角度都有可观赏的立体纵深：
 
-1. **南岸·入口浅滩岛（Tier 1，`y = 0.0`）**：含雪拱门、红金时光邮筒（`postbox`），以曲折木栈道分别连向东岸扭蛋平台（`gacha`）与冰湖祈愿码头（`lake`）。
-2. **中央·粒子圣诞树主岛（Tier 2，`y = 2.0`）**：高耸螺旋粒子圣诞树（`tree`）+ 环绕 3D 拍立得照片星环 + 底部礼盒堆；南侧通过宽阔白雪石阶连接南岸入口岛。
-3. **西翼·暖炉童话与萌宠岛（Tier 2，`y = 2.0`）**：圆润雪坡上坐落北欧 A 字暖光木屋（`cabin`，烟囱飘 3D 烟圈、屋檐挂暖光灯串），旁侧雪篱笆草坪为萌宠与粉色奶茶花园（`pet`）；通过木拱桥连接中央主岛。
-4. **北崖·跨年星穹观景岛（Tier 3，`y = 4.6`）**：由一座**可旋转 90° 的半透明水晶星桥**（`bridge_pivot`）连接中央主岛北侧，岛上设发光 3D 倒计时拱门与烟花发射台（`observatory`）。
+- **上层 · 地表圣诞跨年群岛（`y >= 0.0`）**：
+  - 4 座从海床自然隆起的圆润雪岛，表面植被与建筑告别粗陋棱角：松树采用**5 层错落圆润树冠 + 垂雪边 + 树干**；木屋配备**斜顶厚雪垂檐、木梁结构、十字格暖光窗、门廊灯笼与烟囱烟圈**；石阶两侧加装**矮木桩与暖光小串灯**。
+- **中层 · 果冻海内部秘境（`-4.6 <= y < 0.0`）**：
+  - 透过透明水面与水柱侧壁可直接观察到：发光冰晶珊瑚丛、水下漂浮气泡粒子、以及沿海底缓坡环绕游动的迷你发光光鱼群（Instanced/Shader 游动轨迹）。
+- **下层 · 冰岩地质切面与悬浮晶洞底座（`y <= -4.8`）**：
+  - **冰岩分层侧壁 (`IceSoilWall`)**：圆角方形侧面按深度呈现「表层积雪 → 冰蓝冻土 → 闪耀星砂矿脉 → 深海玄武岩」层理纹理；
+  - **底部悬浮晶洞 (`UndersideCavern`)**：方块底盖下方悬挂倒置发光水晶簇、中心悬浮旋转星核与环绕软云朵环，彻底消除仰视底部时的空洞黑屏。
 
 ### 2.4 常驻活体背景与粒子预算
-- **星光列车光轨**：沿半径 `16.5`、高度 `5.8` 的椭圆轨道绕群岛缓慢环飞，带尾迹粒子。
-- **性能上限契约**：全场景总三角形数控制 `<= 45,000`；雪花粒子数 `<= 1,200`；圣诞树主粒子数 `<= 4,500`；Selective Bloom 设置 `luminanceThreshold={0.85}`、`mipmapBlur={true}`，禁止全屏泛白过曝。
+- **多层空中动效**：高空环绕飞行的星光列车光轨（`y = 6.2`）、中空飘雪与星尘、低空贴海漂浮的荧光云雾环。
+- **性能上限契约**：全场景总三角形数控制 `<= 75,000`；雪花粒子数 `<= 1,000`；圣诞树主粒子数 `<= 4,500`；Selective Bloom 设置 `luminanceThreshold={0.88}`、`mipmapBlur={true}`，避免高光果冻水面过曝发糊。
 
 ---
 
@@ -116,8 +121,10 @@ export interface PathNode {
   - 返回 `reachable: false`、`blockedByBridge: true`，并将 `nodePath` 计算至 `bridge_pivot`（或已在 `bridge_pivot` 时保持原地），由 UI 提示用户点击旋转星桥齿轮。
 - 每条边支持配置中间阶梯插值点（`edgeWaypoints`），使小人在跨越 `postbox -> stairs_low_mid -> tree` 与 `bridge_pivot -> observatory` 时呈现真实逐级攀爬 Y 轴轨迹，并产生存在时间 `2.5s` 的金色发光脚印粒子；沿途路灯在距离旅人 `< 2.8` 单位时平滑点亮。
 
-### 3.3 两段式运镜契约（`CameraRig`）
-- **全景模式**: `OrbitControls` 禁用平移（`enablePan={false}`），`minPolarAngle={0.38}`、`maxPolarAngle={1.25}`、`minDistance={10}`、`maxDistance={32}`；默认机位 `position: [15.5, 13.0, 16.5]`、`target: [0, 1.6, 0]`。
+### 3.3 多层自由运镜契约（`CameraRig`）
+- **全景模式**: `OrbitControls` 禁用平移（`enablePan={false}`），放宽俯仰角度（`minPolarAngle={0.28}`、`maxPolarAngle={1.92}`，允许略微下探欣赏果冻切面、海底生态与底部晶洞），`minDistance={8}`、`maxDistance={46}`；提供更顺滑的触摸阻尼（`dampingFactor={0.055}`、`rotateSpeed={0.72}`）。
+- **多层视角快捷切换（`CameraLayerPreset`）**:
+  - `'overview'`（默认群岛全景）、`'underwater'`（贴近海面侧透视海底焦散与游鱼）、`'underside'`（下探仰视底部悬浮晶洞与星核）。
 - **地标聚焦映射表**: `Record<LandmarkId, { cameraPos: [number, number, number]; targetPos: [number, number, number] }>`：
   - `tree`: 低角度仰拍机位 `cameraPos: [4.2, 2.7, 5.4]`、`targetPos: [0, 4.4, 0]`；
   - `observatory`: 平视星空烟花机位 `cameraPos: [0, 6.0, -6.2]`、`targetPos: [0, 7.6, -24]`；

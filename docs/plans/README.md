@@ -4,4 +4,4 @@
 
 | 文件 | 对应 spec | 总数 / 已完成 / 阻塞 | 当前阶段 |
 | :--- | :--- | :--- | :--- |
-| [2026-12-05-starlight-jelly-island-plan.md](./2026-12-05-starlight-jelly-island-plan.md) | [2026-12-05-starlight-jelly-island-design.md](../specs/2026-12-05-starlight-jelly-island-design.md) | 11 / 6 / 1 | 第一阶段（Look-Dev）已完成，待视觉验收 |
+| [2026-12-05-starlight-jelly-island-plan.md](./2026-12-05-starlight-jelly-island-plan.md) | [2026-12-05-starlight-jelly-island-design.md](../specs/2026-12-05-starlight-jelly-island-design.md) | 11 / 3 / 1 | 第一阶段 Look-Dev v2 重构待启动（果冻海与三层立体场景升级） |
