@@ -45,7 +45,7 @@
 | `warmAccent` | `#FFB347` | `#FFD875` |
 
 ### 2.2 真·立体果冻海与连续海床契约（复刻 `nano-sun99/island-jelly` 方案）
-放弃不透明平铺水盘；整组场景构建于一块**圆角方形立体果冻水盒**（`BLOCK_SIZE = 24.0`、`BLOCK_RADIUS = 2.2`、`BLOCK_BOTTOM = -4.8`）内，由**连续海底地形网格 + 顶面水体 + 水柱侧壁 + 玻璃亮边 + 地层侧壁**五层共同构成：
+放弃不透明平铺水盘；整组场景构建于一块**圆角方形立体果冻水盒**（`BLOCK_SIZE = 26.0`、`BLOCK_RADIUS = 2.4`、`BLOCK_BOTTOM = -4.8`，确保四座群岛坐标均处于水盒安全边界内）内，由**连续海底地形网格 + 顶面水体 + 水柱侧壁 + 玻璃亮边 + 地层侧壁**五层共同构成：
 
 1. **连续海床与岛丘网格 (`TerrainMesh`)**：
    - 将四座岛屿与海底坡面统一采样为连续极坐标高细分网格（`RINGS >= 100, SEGS >= 200`），通过地形高度图 `DataTexture (uTerrain)` 供水面与焦散读取水深 `depth = uWaterLevel - groundY`。
@@ -124,7 +124,14 @@ export interface PathNode {
 ### 3.3 多层自由运镜契约（`CameraRig`）
 - **全景模式**: `OrbitControls` 禁用平移（`enablePan={false}`），放宽俯仰角度（`minPolarAngle={0.28}`、`maxPolarAngle={1.92}`，允许略微下探欣赏果冻切面、海底生态与底部晶洞），`minDistance={8}`、`maxDistance={46}`；提供更顺滑的触摸阻尼（`dampingFactor={0.055}`、`rotateSpeed={0.72}`）。
 - **多层视角快捷切换（`CameraLayerPreset`）**:
-  - `'overview'`（默认群岛全景）、`'underwater'`（贴近海面侧透视海底焦散与游鱼）、`'underside'`（下探仰视底部悬浮晶洞与星核）。
+  ```ts
+  export type CameraLayerPreset = 'overview' | 'underwater' | 'underside';
+  export const CAMERA_LAYER_PRESETS: Record<CameraLayerPreset, { cameraPos: [number, number, number]; targetPos: [number, number, number] }> = {
+    overview: { cameraPos: [17.5, 13.5, 18.5], targetPos: [0, 1.2, -0.8] },
+    underwater: { cameraPos: [15.8, 1.15, 13.8], targetPos: [2.0, -1.6, 0.5] },
+    underside: { cameraPos: [16.5, -5.8, 16.5], targetPos: [0, -5.2, -0.5] },
+  };
+  ```
 - **地标聚焦映射表**: `Record<LandmarkId, { cameraPos: [number, number, number]; targetPos: [number, number, number] }>`：
   - `tree`: 低角度仰拍机位 `cameraPos: [4.2, 2.7, 5.4]`、`targetPos: [0, 4.4, 0]`；
   - `observatory`: 平视星空烟花机位 `cameraPos: [0, 6.0, -6.2]`、`targetPos: [0, 7.6, -24]`；
