@@ -7,8 +7,8 @@
 
 import { create } from 'zustand';
 import { giftConfig } from '../config/giftConfig';
-import type { LandmarkId } from '../scene/navigation/pathGraph';
-import { LANDMARK_IDS } from '../scene/navigation/pathGraph';
+import type { LandmarkId, NodeId, Waypoint } from '../scene/navigation/pathGraph';
+import { LANDMARK_IDS, PATH_NODES, findPath } from '../scene/navigation/pathGraph';
 
 /** §5.2 持久化存储键名。 */
 export const STORAGE_KEYS = {
@@ -63,7 +63,46 @@ export interface PersistedIslandState {
   visitedLandmarks: LandmarkId[];
 }
 
-export interface IslandState extends PersistedIslandState {
+/** §2.1 双模式氛围。 */
+export type AtmosphereMode = 'christmas' | 'newyear';
+
+/** 运行时非持久化寻路状态；四个 localStorage 键完全不受影响。 */
+export interface IslandRuntimeState {
+  currentNodeId: NodeId;
+  targetNodeId: LandmarkId | null;
+  walkNodePath: NodeId[];
+  walkWaypoints: Waypoint[];
+  isWalking: boolean;
+  bridgeRotated: boolean;
+  atmosphereMode: AtmosphereMode;
+  focusedLandmark: LandmarkId | null;
+  activeModal: LandmarkId | null;
+  navigationNotice: string | null;
+  /** 「回到全景」信号计数：CameraRig 监听其变化后平滑飞回默认机位。 */
+  overviewSignal: number;
+}
+
+/** 断桥引导文案（spec §3.2）。 */
+export const NAVIGATION_NOTICE_BRIDGE_BLOCKED =
+  '水晶星桥还停在 90° 方向——点亮旋转齿轮，让它接通北崖观景台。';
+
+/**
+ * 旅人实时坐标（每帧由 Traveler 写入）。
+ * 使用模块级可变对象而非 store，避免 60fps 重渲染；路灯与相机按需读取。
+ */
+export interface TravelerRuntimePosition {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export const travelerRuntimePosition: TravelerRuntimePosition = {
+  x: PATH_NODES.postbox.position[0],
+  y: PATH_NODES.postbox.position[1],
+  z: PATH_NODES.postbox.position[2],
+};
+
+export interface IslandState extends PersistedIslandState, IslandRuntimeState {
   demoMidnightMode: boolean;
   addWish: (input: NewWishInput) => WishLantern;
   removeWish: (id: string) => void;
@@ -74,6 +113,19 @@ export interface IslandState extends PersistedIslandState {
   isSecretLetterUnlocked: (nowMs?: number) => boolean;
   hydrateFromStorage: () => void;
   resetAll: () => void;
+
+  /* 运行时寻路与氛围（spec §2 / §3） */
+  setBridgeRotated: (rotated: boolean) => void;
+  toggleBridgeRotated: () => void;
+  setAtmosphereMode: (mode: AtmosphereMode) => void;
+  toggleAtmosphereMode: () => void;
+  requestJourney: (landmark: LandmarkId) => void;
+  completeWalk: () => void;
+  setFocusedLandmark: (landmark: LandmarkId | null) => void;
+  openLandmarkModal: (landmark: LandmarkId) => void;
+  closeLandmarkModal: () => void;
+  returnToOverview: () => void;
+  dismissNavigationNotice: () => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -236,12 +288,27 @@ function createId(prefix: string): string {
 
 const initialPersisted = readPersistedIslandState();
 
+const initialRuntime: IslandRuntimeState = {
+  currentNodeId: 'postbox',
+  targetNodeId: null,
+  walkNodePath: [],
+  walkWaypoints: [],
+  isWalking: false,
+  bridgeRotated: false,
+  atmosphereMode: 'christmas',
+  focusedLandmark: null,
+  activeModal: null,
+  navigationNotice: null,
+  overviewSignal: 0,
+};
+
 export const useIslandStore = create<IslandState>((set, get) => ({
   wishes: initialPersisted.wishes,
   redeemedCouponIds: initialPersisted.redeemedCouponIds,
   secretUnlocked: initialPersisted.secretUnlocked,
   visitedLandmarks: initialPersisted.visitedLandmarks,
   demoMidnightMode: false,
+  ...initialRuntime,
 
   addWish: (input) => {
     const wish: WishLantern = {
@@ -291,6 +358,137 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     set(readPersistedIslandState());
   },
 
+  /* ---------------------------------------------------------------- */
+  /* 运行时寻路与氛围                                                   */
+  /* ---------------------------------------------------------------- */
+
+  setBridgeRotated: (rotated) => {
+    set({
+      bridgeRotated: rotated,
+      navigationNotice: rotated
+        ? '星桥已接通，北崖观景台为你亮灯。'
+        : NAVIGATION_NOTICE_BRIDGE_BLOCKED,
+    });
+  },
+
+  toggleBridgeRotated: () => {
+    get().setBridgeRotated(!get().bridgeRotated);
+  },
+
+  setAtmosphereMode: (mode) => {
+    set({ atmosphereMode: mode });
+  },
+
+  toggleAtmosphereMode: () => {
+    set({ atmosphereMode: get().atmosphereMode === 'christmas' ? 'newyear' : 'christmas' });
+  },
+
+  /**
+   * 点击地标：以当前节点为起点计算路径并启动旅人行走。
+   * 桥未接通时 findPath 会把目标截断在 bridge_pivot，并附带中文引导。
+   */
+  requestJourney: (landmark) => {
+    const state = get();
+
+    if (state.isWalking) {
+      set({ navigationNotice: '提灯旅人还在雪路上，等他走到再安排下一站吧。' });
+      return;
+    }
+
+    if (state.currentNodeId === landmark) {
+      get().markVisited(landmark);
+      set({
+        targetNodeId: null,
+        walkNodePath: [],
+        walkWaypoints: [],
+        isWalking: false,
+        focusedLandmark: landmark,
+        activeModal: landmark,
+        navigationNotice: null,
+      });
+      return;
+    }
+
+    const result = findPath(state.currentNodeId, landmark, state.bridgeRotated);
+    if (result.waypoints.length === 0) {
+      set({ navigationNotice: '这条雪路暂时无法抵达，换一个地标试试吧。' });
+      return;
+    }
+
+    const shouldReturnToOverview =
+      state.focusedLandmark !== null || state.activeModal !== null;
+
+    set({
+      targetNodeId: landmark,
+      walkNodePath: result.nodePath,
+      walkWaypoints: result.waypoints,
+      isWalking: true,
+      focusedLandmark: null,
+      activeModal: null,
+      navigationNotice: result.blockedByBridge ? NAVIGATION_NOTICE_BRIDGE_BLOCKED : null,
+      overviewSignal: shouldReturnToOverview ? state.overviewSignal + 1 : state.overviewSignal,
+    });
+  },
+
+  /** 旅人抵达最后一个 waypoint：记录探索、打开 Look-Dev 预览或保留断桥提示。 */
+  completeWalk: () => {
+    const state = get();
+    const reachedNode =
+      state.walkNodePath.length > 0
+        ? state.walkNodePath[state.walkNodePath.length - 1]
+        : state.currentNodeId;
+    const reachedLandmark = LANDMARK_ID_SET.has(reachedNode)
+      ? (reachedNode as LandmarkId)
+      : null;
+    const arrived = reachedLandmark !== null && reachedNode === state.targetNodeId;
+    const navigationNotice = arrived
+      ? null
+      : state.bridgeRotated
+        ? null
+        : NAVIGATION_NOTICE_BRIDGE_BLOCKED;
+
+    set({
+      currentNodeId: reachedNode,
+      targetNodeId: null,
+      walkNodePath: [],
+      walkWaypoints: [],
+      isWalking: false,
+      navigationNotice,
+      ...(arrived && reachedLandmark
+        ? { focusedLandmark: reachedLandmark, activeModal: reachedLandmark }
+        : {}),
+    });
+
+    if (arrived && reachedLandmark) {
+      get().markVisited(reachedLandmark);
+    }
+  },
+
+  setFocusedLandmark: (landmark) => {
+    set({ focusedLandmark: landmark });
+  },
+
+  openLandmarkModal: (landmark) => {
+    get().markVisited(landmark);
+    set({ focusedLandmark: landmark, activeModal: landmark });
+  },
+
+  closeLandmarkModal: () => {
+    set({ activeModal: null });
+  },
+
+  returnToOverview: () => {
+    set((state) => ({
+      focusedLandmark: null,
+      activeModal: null,
+      overviewSignal: state.overviewSignal + 1,
+    }));
+  },
+
+  dismissNavigationNotice: () => {
+    set({ navigationNotice: null });
+  },
+
   resetAll: () => {
     set({
       wishes: [],
@@ -298,7 +496,11 @@ export const useIslandStore = create<IslandState>((set, get) => ({
       secretUnlocked: false,
       visitedLandmarks: [],
       demoMidnightMode: false,
+      ...initialRuntime,
     });
+    travelerRuntimePosition.x = PATH_NODES.postbox.position[0];
+    travelerRuntimePosition.y = PATH_NODES.postbox.position[1];
+    travelerRuntimePosition.z = PATH_NODES.postbox.position[2];
     removeRaw(STORAGE_KEYS.wishes);
     removeRaw(STORAGE_KEYS.redeemed);
     removeRaw(STORAGE_KEYS.secret);

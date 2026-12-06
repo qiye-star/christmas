@@ -10,11 +10,11 @@
   验收：运行 `npm test` 验证 `giftConfig` 结构完整、密信暗号/跨年解锁规则、愿望与兑换券 `localStorage` 读写及错误码契约全部通过。
 - [x] T-03 实现三层群岛路径图 BFS 寻路与阻断算法 · [2026-12-05-starlight-jelly-island-design.md §3](../specs/2026-12-05-starlight-jelly-island-design.md#3-路径图寻路与运镜契约) · 2h
   验收：运行 `npm test` 验证 9 节点连通性、阶梯插值轨迹生成，以及 `bridgeRotated=false` 时访问 `observatory` 正确返回 `blockedByBridge: true`。
-- [ ] T-04 构建果冻海 SSS 波浪 Shader 与双模式极光天空 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
+- [x] T-04 构建果冻海 SSS 波浪 Shader 与双模式极光天空 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
   验收：浏览器预览可见半透明透光果冻海波浪、岸边浪花、海底星砂及圣诞/跨年双色渐变切换，无 WebGL Shader 编译错误。
-- [ ] T-05 构建四座圆润群岛、可旋转水晶星桥与路灯联动 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
+- [x] T-05 构建四座圆润群岛、可旋转水晶星桥与路灯联动 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
   验收：四座岛屿无粗糙棱角且几何闭合；点击水晶桥齿轮可平滑旋转 90° 切换通行状态；运行 `npx tsc --noEmit` 与 `npm run build` 通过。
-- [ ] T-06 实现提灯小旅人寻路动画、发光脚印与两段式运镜 · [2026-12-05-starlight-jelly-island-design.md §3](../specs/2026-12-05-starlight-jelly-island-design.md#3-路径图寻路与运镜契约) · 3h
+- [x] T-06 实现提灯小旅人寻路动画、发光脚印与两段式运镜 · [2026-12-05-starlight-jelly-island-design.md §3](../specs/2026-12-05-starlight-jelly-island-design.md#3-路径图寻路与运镜契约) · 3h
   验收：点击任意岛屿地标，小人沿台阶路径平滑走位并留下渐隐发光脚印、点亮沿途路灯，抵达后 `CameraRig` 平滑推进至预设特写机位。
 
 ## 第二阶段：7 大地标、交互彩蛋与验收交付
