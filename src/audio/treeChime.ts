@@ -27,33 +27,33 @@ const NOTE_FREQ = {
 } as const;
 
 const PHASE1_ARP: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
-  { time: 0.08, freq: NOTE_FREQ.C5, gain: 0.14, decay: 1.15 },
-  { time: 0.38, freq: NOTE_FREQ.D5, gain: 0.14, decay: 1.15 },
-  { time: 0.68, freq: NOTE_FREQ.E5, gain: 0.15, decay: 1.2 },
-  { time: 0.98, freq: NOTE_FREQ.G5, gain: 0.15, decay: 1.25 },
-  { time: 1.28, freq: NOTE_FREQ.A5, gain: 0.16, decay: 1.3 },
-  { time: 1.58, freq: NOTE_FREQ.C6, gain: 0.17, decay: 1.35 },
-  { time: 1.88, freq: NOTE_FREQ.D6, gain: 0.17, decay: 1.4 },
-  { time: 2.18, freq: NOTE_FREQ.E6, gain: 0.18, decay: 1.45 },
-  { time: 2.48, freq: NOTE_FREQ.G6, gain: 0.19, decay: 1.55 },
+  { time: 0.14, freq: NOTE_FREQ.C5, gain: 0.15, decay: 1.35 },
+  { time: 0.62, freq: NOTE_FREQ.D5, gain: 0.14, decay: 1.25 },
+  { time: 0.96, freq: NOTE_FREQ.E5, gain: 0.15, decay: 1.25 },
+  { time: 1.32, freq: NOTE_FREQ.G5, gain: 0.15, decay: 1.3 },
+  { time: 1.68, freq: NOTE_FREQ.A5, gain: 0.16, decay: 1.35 },
+  { time: 2.04, freq: NOTE_FREQ.C6, gain: 0.17, decay: 1.4 },
+  { time: 2.4, freq: NOTE_FREQ.D6, gain: 0.17, decay: 1.45 },
+  { time: 2.76, freq: NOTE_FREQ.E6, gain: 0.18, decay: 1.5 },
+  { time: 3.16, freq: NOTE_FREQ.G6, gain: 0.2, decay: 1.65 },
 ];
 
 const PHASE2_CHORD: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
-  { time: 2.82, freq: NOTE_FREQ.C6, gain: 0.2, decay: 2.5 },
-  { time: 2.86, freq: NOTE_FREQ.G6, gain: 0.17, decay: 2.65 },
-  { time: 2.9, freq: NOTE_FREQ.C7, gain: 0.14, decay: 2.8 },
+  { time: 3.58, freq: NOTE_FREQ.C6, gain: 0.22, decay: 2.7 },
+  { time: 3.62, freq: NOTE_FREQ.G6, gain: 0.18, decay: 2.85 },
+  { time: 3.66, freq: NOTE_FREQ.C7, gain: 0.15, decay: 3.0 },
 ];
 
 const PHASE3_SPARKLES: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
-  { time: 4.18, freq: NOTE_FREQ.G6, gain: 0.085, decay: 1.2 },
-  { time: 4.5, freq: NOTE_FREQ.E6, gain: 0.08, decay: 1.25 },
-  { time: 4.82, freq: NOTE_FREQ.D6, gain: 0.075, decay: 1.25 },
-  { time: 5.14, freq: NOTE_FREQ.C6, gain: 0.08, decay: 1.3 },
-  { time: 5.46, freq: NOTE_FREQ.A5, gain: 0.07, decay: 1.35 },
-  { time: 5.78, freq: NOTE_FREQ.G5, gain: 0.07, decay: 1.4 },
-  { time: 6.1, freq: NOTE_FREQ.E5, gain: 0.065, decay: 1.45 },
-  { time: 6.42, freq: NOTE_FREQ.C6, gain: 0.075, decay: 1.65 },
-  { time: 6.76, freq: NOTE_FREQ.G6, gain: 0.065, decay: 1.85 },
+  { time: 4.82, freq: NOTE_FREQ.G6, gain: 0.085, decay: 1.25 },
+  { time: 5.16, freq: NOTE_FREQ.E6, gain: 0.08, decay: 1.3 },
+  { time: 5.5, freq: NOTE_FREQ.D6, gain: 0.075, decay: 1.3 },
+  { time: 5.84, freq: NOTE_FREQ.C6, gain: 0.08, decay: 1.35 },
+  { time: 6.18, freq: NOTE_FREQ.A5, gain: 0.07, decay: 1.4 },
+  { time: 6.52, freq: NOTE_FREQ.G5, gain: 0.07, decay: 1.45 },
+  { time: 6.86, freq: NOTE_FREQ.E5, gain: 0.065, decay: 1.5 },
+  { time: 7.2, freq: NOTE_FREQ.C6, gain: 0.075, decay: 1.7 },
+  { time: 7.56, freq: NOTE_FREQ.G6, gain: 0.065, decay: 1.9 },
 ];
 
 const TAP_CHIME_MOTIFS: ReadonlyArray<readonly number[]> = [
@@ -283,6 +283,70 @@ export function playStarSparkleChime(muted = false): void {
 
     motif.forEach((freq, index) => {
       scheduleHarpTone(ctx, ctx.destination, now + index * 0.055, freq, 0.11 - index * 0.015, 1.3, true);
+    });
+  } catch {
+    // 静默降级。
+  }
+}
+
+/** 放飞许愿孔明灯时的温暖上行五度和弦。 */
+export function playLanternReleaseChime(muted = false): void {
+  if (muted) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  resumeContextSafely(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    scheduleHarpTone(ctx, ctx.destination, now, NOTE_FREQ.G5, 0.11, 1.5, false);
+    scheduleHarpTone(ctx, ctx.destination, now + 0.09, NOTE_FREQ.D6, 0.12, 1.7, true);
+    scheduleHarpTone(ctx, ctx.destination, now + 0.2, NOTE_FREQ.G6, 0.095, 2.0, true);
+  } catch {
+    // 静默降级。
+  }
+}
+
+/** 长按蓄力时的轻柔晶莹上行共鸣音。 */
+export function playChargeBuildChime(muted = false): void {
+  if (muted) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  resumeContextSafely(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    scheduleHarpTone(ctx, ctx.destination, now, NOTE_FREQ.C6, 0.075, 0.9, false);
+    scheduleHarpTone(ctx, ctx.destination, now + 0.18, NOTE_FREQ.E6, 0.085, 0.95, true);
+    scheduleHarpTone(ctx, ctx.destination, now + 0.36, NOTE_FREQ.G6, 0.095, 1.0, true);
+  } catch {
+    // 静默降级。
+  }
+}
+
+/** 长按松手触发许愿烟花与 6 颗流星雨时的璀璨星瀑和弦。 */
+export function playFireworkBurstChime(muted = false): void {
+  if (muted) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  resumeContextSafely(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    const notes = [
+      NOTE_FREQ.C6,
+      NOTE_FREQ.E6,
+      NOTE_FREQ.G6,
+      NOTE_FREQ.A6,
+      NOTE_FREQ.C7,
+      NOTE_FREQ.G6,
+    ];
+    notes.forEach((freq, idx) => {
+      scheduleHarpTone(
+        ctx,
+        ctx.destination,
+        now + idx * 0.048,
+        freq,
+        0.14 - idx * 0.012,
+        2.1 + idx * 0.12,
+        true,
+      );
     });
   } catch {
     // 静默降级。

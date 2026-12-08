@@ -1,31 +1,34 @@
 /**
- * 高清 WebGL 3D 高定电影级 26,000 粒子圣诞树剧场舞台（共享单 Canvas + EffectComposer）。
+ * 高清 WebGL 3D 震撼大片级 26,000 粒子圣诞树剧场舞台（共享单 Canvas + EffectComposer）。
  *
- * 视觉精修亮点：
- * - 珠宝级 20 切面 3D 菱形立体五角星（非平面拉伸）：手工构造正反 20 块锐利钻石三角切面，
- *   配外圈细金丝镂空星框、36 颗环绕碎钻微粒与柔和径向柔光精灵；
- * - 11.5 圈双股交织丝绸螺旋彗星流光（主香槟金 + 副樱花粉钻），配 680 颗拖尾星火；
- * - 26,000 颗自定义 GLSL 碎钻星芒粒子 + 7 层垂坠悬链线 3D 珍珠挂链（420 颗珠光珍珠）
- *   + 多造型高定挂件（140 颗切面水晶水滴 + 90 颗迷你立体星星挂坠 + 110 颗珍珠挂球）
- *   + 树底透明水晶礼盒微光剪影 + 前景电影大光圈虚化星尘 + 雪花落入银河激起粉金涟漪；
- * - 四段式电影分镜运镜（贴地螺旋追光 → 顶星切面特写 → 史诗拉远全景 → 电影巡航 / 自由接管）。
+ * - 开场震撼一镜到底（0.0–8.2s）：
+ *   1. 0.0–0.6s：极低贴冰湖机位，粉金光滴破冰落湖荡开三道金色波环；
+ *   2. 0.6–3.6s：唯一一根王者级「星尘光刃」沿 12 圈圆锥螺旋呼啸冲顶（拖拽 1,000 颗碎钻尾迹），
+ *      镜头同步大弧线仰升并持续宏大拉远（3.2m → 12.8m），天地骤开呈现极光、雪山、弯月与镜面冰湖；
+ *   3. 3.6–4.8s：直刺顶星引爆 20 切面钻石五角星 + 变形宽银幕水平耀斑（Anamorphic Lens Flare）+ 180 颗火花；
+ *   4. 4.8–8.2s：26,000 粒子、7 层微风轻摆珍珠挂链、水滴/小星挂坠、水晶礼盒与树底星光小火车瀑布般点亮并倒映冰湖！
+ * - 丰富可触互动：戳树顶大星触发宽银幕耀斑并切换 3 套灯光秀（温柔呼吸/螺旋流光波/极光幻彩浪）、
+ *   长按蓄力松手触发顶星 220 颗许愿烟花 + 6 颗流星雨、点击放飞孔明灯、双击超光速穿越星海！
  */
 
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
+import type { ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { ElementRef } from 'react';
 import * as THREE from 'three';
-import { TREE_THEMES, useTreeTheaterStore } from './treeTheaterStore';
+import { playStarSparkleChime } from '../audio/treeChime';
+import TreeBackdropWorld from './TreeBackdropWorld';
+import { LIGHT_MODE_ORDER, TREE_THEMES, useTreeTheaterStore } from './treeTheaterStore';
 
 /* ------------------------------------------------------------------ */
 /* 时间轴与几何常量                                                     */
 /* ------------------------------------------------------------------ */
 
-const PHASE1_END = 2.85; // 第 1 幕：贴地广角仰望 + 11.5 圈双股彗星穿越机追光
-const PHASE2_END = 4.15; // 第 2 幕：20 切面钻石五角星急停长焦微距 + 子弹时间冲击
-const PHASE3_FLYBY_END = 5.55; // 第 3 幕前半：贴枝斜下掠影珍珠挂链与水晶水滴
-const PHASE3_END = 7.4; // 第 3 幕后半：希区柯克式摇臂大拉远定格全景
+const PHASE0_IGNITE_END = 0.6; // 0.0–0.6s：冰湖破冰点火
+const PHASE1_END = 3.6; // 0.6–3.6s：单根星尘光刃 12 圈螺旋冲顶 + 宏观拉远运镜
+const PHASE2_END = 4.8; // 3.6–4.8s：20 切面钻石星 + 宽银幕水平耀斑引爆
+const PHASE3_END = 8.2; // 4.8–8.2s：26,000 粒子 + 珍珠链 + 挂件 + 星光小火车瀑布成型
 
 const TREE_BASE_Y = -3.25;
 const TREE_TOP_Y = 3.95;
@@ -42,12 +45,12 @@ const TOTAL_PARTICLES = FOLIAGE_COUNT + RIBBON_COUNT + DIAMOND_COUNT + GROUND_CO
 const TEARDROP_COUNT = 140;
 const MINISTAR_COUNT = 90;
 const BAUBLE_COUNT = 110;
-const COMET_SPARK_COUNT = 680;
-const APEX_BURST_COUNT = 180;
-const BG_STAR_COUNT = 900;
-const SNOW_COUNT = 115;
+const COMET_SPARK_COUNT = 1000;
+const APEX_BURST_COUNT = 220;
+const BG_STAR_COUNT = 950;
+const SNOW_COUNT = 110;
 const SNOW_RIPPLE_POOL = 18;
-const BOKEH_COUNT = 28;
+const BOKEH_COUNT = 24;
 
 const WARM_WHITE = new THREE.Color('#FFF6DC');
 const SCRATCH_COLOR = new THREE.Color();
@@ -81,7 +84,7 @@ function easeOutBack(t: number): number {
   return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 }
 
-/** 13 层立体错落松枝包络半径，呈现高定礼服裙摆般的华丽树形。 */
+/** 13 层立体错落松枝包络半径。 */
 function treeEnvelopeRadius(hNorm: number): number {
   const cone = Math.pow(Math.max(0.001, 1 - hNorm), 0.85) * TREE_BASE_RADIUS;
   const tiers = 13;
@@ -92,7 +95,7 @@ function treeEnvelopeRadius(hNorm: number): number {
 }
 
 /* ------------------------------------------------------------------ */
-/* 手工雕塑 20 切面 3D 菱形钻石五角星几何体（正反双棱脊，绝非平面拉伸）     */
+/* 手工雕塑 20 切面 3D 菱形钻石五角星 + 宽银幕耀斑贴图                   */
 /* ------------------------------------------------------------------ */
 
 function createFaceted3DStarGeometry(
@@ -109,25 +112,16 @@ function createFaceted3DStarGeometry(
     ring.push([Math.cos(angle) * r, Math.sin(angle) * r]);
   }
 
-  const pushTri = (
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-  ) => {
-    vertices.push(a, b, c);
-  };
-
   const frontApex: [number, number, number] = [0, 0, depth];
   const backApex: [number, number, number] = [0, 0, -depth];
 
-  // 正面 10 块 + 背面 10 块 = 20 块锐利钻石切面（非索引几何体保证每面独立锐利法线）
   for (let i = 0; i < 10; i += 1) {
     const p1 = ring[i];
     const p2 = ring[(i + 1) % 10];
     const v1: [number, number, number] = [p1[0], p1[1], 0];
     const v2: [number, number, number] = [p2[0], p2[1], 0];
-    pushTri(frontApex, v1, v2);
-    pushTri(backApex, v2, v1);
+    vertices.push(frontApex, v1, v2);
+    vertices.push(backApex, v2, v1);
   }
 
   const flat = new Float32Array(vertices.length * 3);
@@ -143,8 +137,7 @@ function createFaceted3DStarGeometry(
   return geometry;
 }
 
-/** 精细金丝镂空外框星环几何体（环绕在 20 切面主星外侧）。 */
-function createStarFiligreeFrameGeometry(outerR = 0.78, innerR = 0.31): THREE.BufferGeometry {
+function createStarFiligreeFrameGeometry(outerR = 0.77, innerR = 0.305): THREE.BufferGeometry {
   const pts: THREE.Vector3[] = [];
   for (let i = 0; i <= 10; i += 1) {
     const idx = i % 10;
@@ -156,7 +149,6 @@ function createStarFiligreeFrameGeometry(outerR = 0.78, innerR = 0.31): THREE.Bu
   return new THREE.TubeGeometry(curve, 120, 0.012, 6, true);
 }
 
-/** 切面水晶水滴挂坠几何体。 */
 function createTeardropGeometry(): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = [
     new THREE.Vector2(0.0, -0.14),
@@ -171,7 +163,6 @@ function createTeardropGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/** 柔和星芒径向柔光精灵贴图（替代生硬矩形光条）。 */
 function createSoftStarHaloTexture(): THREE.CanvasTexture {
   const size = 256;
   const half = size / 2;
@@ -188,7 +179,6 @@ function createSoftStarHaloTexture(): THREE.CanvasTexture {
     ctx.fillStyle = rad;
     ctx.fillRect(0, 0, size, size);
 
-    // 极细柔和 6 芒光学星辉（中心亮、两端渐隐至 0）
     ctx.save();
     ctx.translate(half, half);
     for (let i = 0; i < 3; i += 1) {
@@ -211,8 +201,47 @@ function createSoftStarHaloTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** 电影级变形宽银幕水平镜头耀斑纹理（Anamorphic Horizontal Lens Flare）。 */
+function createAnamorphicFlareTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = w / 2;
+    const cy = h / 2;
+    // 外层粉金宽横带
+    const outer = ctx.createLinearGradient(0, cy, w, cy);
+    outer.addColorStop(0, 'rgba(255,150,210,0)');
+    outer.addColorStop(0.25, 'rgba(255,175,220,0.28)');
+    outer.addColorStop(0.46, 'rgba(255,235,175,0.75)');
+    outer.addColorStop(0.5, 'rgba(255,255,255,1.0)');
+    outer.addColorStop(0.54, 'rgba(255,235,175,0.75)');
+    outer.addColorStop(0.75, 'rgba(255,175,220,0.28)');
+    outer.addColorStop(1, 'rgba(255,150,210,0)');
+
+    const vMask = ctx.createLinearGradient(cx, 0, cx, h);
+    vMask.addColorStop(0, 'rgba(255,255,255,0)');
+    vMask.addColorStop(0.38, 'rgba(255,255,255,0.55)');
+    vMask.addColorStop(0.5, 'rgba(255,255,255,1)');
+    vMask.addColorStop(0.62, 'rgba(255,255,255,0.55)');
+    vMask.addColorStop(1, 'rgba(255,255,255,0)');
+
+    ctx.fillStyle = outer;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.fillStyle = vMask;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /* ------------------------------------------------------------------ */
-/* 26,000 颗自定义 GLSL 碎钻星芒粒子 Shader                             */
+/* 26,000 颗自定义 GLSL 碎钻星芒粒子 Shader（支持 3 套灯光秀 + 长按蓄力）  */
 /* ------------------------------------------------------------------ */
 
 const TREE_PARTICLE_VERTEX = /* glsl */ `
@@ -222,6 +251,8 @@ const TREE_PARTICLE_VERTEX = /* glsl */ `
   uniform float uGroundFade;
   uniform float uScatter;
   uniform float uRippleHead;
+  uniform float uCharge;       // 长按蓄力 0..1（向树顶聚能收束发光）
+  uniform float uLightMode;    // 0=温柔呼吸, 1=螺旋流光波, 2=极光幻彩浪
 
   uniform vec3 uColDeep;
   uniform vec3 uColMid;
@@ -232,7 +263,7 @@ const TREE_PARTICLE_VERTEX = /* glsl */ `
   uniform vec3 uColGround;
 
   attribute vec3 aNebulaPos;
-  attribute float aKind;       // 0=松针, 1=金丝带, 2=粉钻丝带, 3=外层星钻, 4=地面星海
+  attribute float aKind;
   attribute float aColorSlot;
   attribute float aSize;
   attribute float aPhase;
@@ -254,6 +285,10 @@ const TREE_PARTICLE_VERTEX = /* glsl */ `
     float c = cos(a);
     float s = sin(a);
     return vec3(p.x * c - p.z * s, p.y, p.x * s + p.z * c);
+  }
+
+  vec3 prismPalette(float t) {
+    return 0.62 + 0.38 * cos(6.28318 * (t + vec3(0.0, 0.22, 0.56)));
   }
 
   void main() {
@@ -282,6 +317,13 @@ const TREE_PARTICLE_VERTEX = /* glsl */ `
       localPos.y += (1.0 - localGrow) * 0.45;
       visible = clamp(localGrow * 1.45, 0.0, 1.0);
       birthFlash = localGrow < 0.99 ? sin(localGrow * 3.14159265) : 0.0;
+    }
+
+    // 长按蓄力：星尘微微向顶星方向收束聚能
+    if (uCharge > 0.005 && aKind < 3.5) {
+      vec3 apexTarget = vec3(0.0, 4.35, 0.0);
+      localPos = mix(localPos, apexTarget, uCharge * 0.16 * (0.4 + 0.6 * aHNorm));
+      localPos = rotateY(localPos, uCharge * 0.35);
     }
 
     float rippleEnergy = 0.0;
@@ -334,20 +376,35 @@ const TREE_PARTICLE_VERTEX = /* glsl */ `
       flare = 0.26;
     }
 
-    float highlight = max(birthFlash * 0.85, rippleEnergy * 1.15);
+    // 灯光秀模式调制（戳树顶大星实时切换！）
+    float showBoost = 0.0;
+    if (uLightMode > 0.5 && uLightMode < 1.5 && aKind < 3.5) {
+      // 模式 1：螺旋流光波（金色光浪沿螺旋线高速扫过整树）
+      float theta = atan(position.z, position.x);
+      float spiralPulse = pow(0.5 + 0.5 * sin(aHNorm * 16.0 + theta * 2.0 - uTime * 4.8), 4.0);
+      col = mix(col, uColRibbonGold, spiralPulse * 0.72);
+      showBoost = spiralPulse * 0.75;
+    } else if (uLightMode > 1.5 && aKind < 3.5) {
+      // 模式 2：极光幻彩浪（柔和香槟粉 × 丁香紫 × 薄荷青流光）
+      vec3 prism = prismPalette(aHNorm * 0.85 - uTime * 0.22 + aPhase * 0.15);
+      col = mix(col, prism, 0.52);
+      showBoost = 0.28;
+    }
+
+    float highlight = max(max(birthFlash * 0.85, rippleEnergy * 1.15), uCharge * 0.75);
     col = mix(col, mix(uColRibbonGold, vec3(1.0), 0.55), clamp(highlight, 0.0, 1.0));
 
     float twinkle = 0.6 + 0.4 * sin(uTime * (2.2 + mod(aPhase * 3.9, 3.0)) + aPhase * 6.283);
     float brightness = (aKind > 0.5 && aKind < 3.5) ? (1.16 + ribbonWave * 0.45) : 0.94;
-    vColor = col * (brightness + highlight * 0.88) * (0.74 + 0.36 * twinkle);
+    vColor = col * (brightness + highlight * 0.9 + showBoost) * (0.74 + 0.36 * twinkle);
     vAlpha = visible * (0.56 + 0.44 * twinkle) * (aKind > 3.5 ? 0.72 : 1.0);
-    vFlare = flare + highlight * 0.55;
+    vFlare = flare + highlight * 0.55 + showBoost * 0.4;
 
     vec4 mvPosition = modelViewMatrix * vec4(finalPos, 1.0);
     gl_Position = projectionMatrix * mvPosition;
 
     float dist = max(1.6, -mvPosition.z);
-    float sizeScale = 1.0 + highlight * 0.62 + scatterSmooth * 0.22 + ribbonWave * 0.18;
+    float sizeScale = 1.0 + highlight * 0.58 + scatterSmooth * 0.22 + ribbonWave * 0.16 + showBoost * 0.2;
     gl_PointSize = clamp(aSize * sizeScale * (212.0 / dist) * uDpr, 1.5 * uDpr, 32.0 * uDpr);
   }
 `;
@@ -402,7 +459,6 @@ function createTreeParticlesGeometry(): THREE.BufferGeometry {
     nebulaPos[idx * 3 + 2] = Math.sin(phi) * Math.sin(swirlTheta) * radius;
   };
 
-  // 1. 16,000 颗 13 层立体松针粒子（丰富明暗层次 + 自然下垂枝尖）
   for (let i = 0; i < FOLIAGE_COUNT; i += 1) {
     const hNorm = 1 - Math.pow(rand(), 0.62);
     const maxR = treeEnvelopeRadius(hNorm);
@@ -431,7 +487,6 @@ function createTreeParticlesGeometry(): THREE.BufferGeometry {
     cursor += 1;
   }
 
-  // 2. 5,400 颗 8.5 圈双股流光 3D 螺旋丝带
   const turns = 8.5;
   for (let i = 0; i < RIBBON_COUNT; i += 1) {
     const strand = i % 2;
@@ -455,7 +510,6 @@ function createTreeParticlesGeometry(): THREE.BufferGeometry {
     cursor += 1;
   }
 
-  // 3. 2,400 颗外层十字星芒碎钻光点
   for (let i = 0; i < DIAMOND_COUNT; i += 1) {
     const hNorm = 1 - Math.pow(rand(), 0.72);
     const theta = rand() * Math.PI * 2;
@@ -476,7 +530,6 @@ function createTreeParticlesGeometry(): THREE.BufferGeometry {
     cursor += 1;
   }
 
-  // 4. 2,200 颗地面旋转星轨银河与雪花光环倒影
   for (let i = 0; i < GROUND_COUNT; i += 1) {
     const ringMode = i < 900;
     const arm = i % 4;
@@ -513,64 +566,57 @@ function createTreeParticlesGeometry(): THREE.BufferGeometry {
 }
 
 /* ------------------------------------------------------------------ */
-/* Phase 1：11.5 圈双股交织丝绸螺旋彗星流光（主金光 + 副粉钻星带）         */
+/* Phase 0–1：湖心破冰光滴 + 单根王者级「星尘光刃」12 圈螺旋冲顶          */
 /* ------------------------------------------------------------------ */
 
-function SpiralCometBeam({
+function SingleSpiralRibbon({
   elapsedRef,
   themeId,
 }: {
   elapsedRef: React.MutableRefObject<number>;
   themeId: keyof typeof TREE_THEMES;
 }) {
-  const headMainRef = useRef<THREE.Group>(null);
-  const headSubRef = useRef<THREE.Group>(null);
-  const tubeMainMatRef = useRef<THREE.MeshBasicMaterial>(null);
-  const tubeSubMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const dropRef = useRef<THREE.Mesh>(null);
+  const headRef = useRef<THREE.Group>(null);
+  const coreMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const sheathMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const sparksRef = useRef<THREE.Points>(null);
 
   const {
-    tubeMainGeo,
-    tubeSubGeo,
-    curveMain,
-    curveSub,
-    totalMainIndices,
-    totalSubIndices,
+    coreTubeGeo,
+    sheathTubeGeo,
+    curve,
+    totalCoreIndices,
+    totalSheathIndices,
     sparkGeo,
     sparkData,
   } = useMemo(() => {
-    const turns = 11.5;
-    const steps = 340;
-    const mainPts: THREE.Vector3[] = [];
-    const subPts: THREE.Vector3[] = [];
-
+    // 唯一一根极度优雅舒展的 12 圈圆锥螺旋光带
+    const turns = 12.0;
+    const steps = 420;
+    const pts: THREE.Vector3[] = [];
     for (let i = 0; i <= steps; i += 1) {
       const u = i / steps;
-      // 越往树顶微加速收紧，形成极富张力的丝绸旋涡冲顶轨迹
-      const angle = Math.pow(u, 0.94) * turns * Math.PI * 2;
-      const rBase = THREE.MathUtils.lerp(TREE_BASE_RADIUS * 1.12, 0.04, Math.pow(u, 0.88));
+      const angle = Math.pow(u, 0.95) * turns * Math.PI * 2;
+      const r = THREE.MathUtils.lerp(TREE_BASE_RADIUS * 1.15, 0.02, Math.pow(u, 0.87));
       const y = TREE_BASE_Y + u * (STAR_APEX_Y - TREE_BASE_Y);
-      mainPts.push(new THREE.Vector3(Math.cos(angle) * rBase, y, Math.sin(angle) * rBase));
-      const subAngle = angle + Math.PI;
-      const rSub = rBase * 0.94;
-      subPts.push(new THREE.Vector3(Math.cos(subAngle) * rSub, y - 0.06 * (1 - u), Math.sin(subAngle) * rSub));
+      pts.push(new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r));
     }
 
-    const splineMain = new THREE.CatmullRomCurve3(mainPts);
-    const splineSub = new THREE.CatmullRomCurve3(subPts);
-    const tMain = new THREE.TubeGeometry(splineMain, 380, 0.046, 7, false);
-    const tSub = new THREE.TubeGeometry(splineSub, 340, 0.028, 6, false);
+    const spline = new THREE.CatmullRomCurve3(pts);
+    // 同轴单线：炽热细光核 + 柔和宽光鞘（呈现极致高贵的单根丝绸光刃质感）
+    const cTube = new THREE.TubeGeometry(spline, 480, 0.032, 7, false);
+    const sTube = new THREE.TubeGeometry(spline, 420, 0.085, 7, false);
 
     const rand = createSeededRandom(778899);
     const sparkPos = new Float32Array(COMET_SPARK_COUNT * 3);
     const sparkMeta: Array<{ u: number; base: THREE.Vector3; drift: THREE.Vector3 }> = [];
     for (let i = 0; i < COMET_SPARK_COUNT; i += 1) {
       const u = rand();
-      const sourceCurve = i % 3 === 0 ? splineSub : splineMain;
-      const p = sourceCurve.getPoint(u);
-      p.x += (rand() - 0.5) * 0.26;
-      p.y += (rand() - 0.5) * 0.22;
-      p.z += (rand() - 0.5) * 0.26;
+      const p = spline.getPoint(u);
+      p.x += (rand() - 0.5) * 0.34;
+      p.y += (rand() - 0.5) * 0.26;
+      p.z += (rand() - 0.5) * 0.34;
       sparkPos[i * 3] = p.x;
       sparkPos[i * 3 + 1] = p.y;
       sparkPos[i * 3 + 2] = p.z;
@@ -578,9 +624,9 @@ function SpiralCometBeam({
         u,
         base: p,
         drift: new THREE.Vector3(
-          (rand() - 0.5) * 0.65,
-          0.25 + rand() * 0.55,
-          (rand() - 0.5) * 0.65,
+          (rand() - 0.5) * 0.72,
+          0.22 + rand() * 0.6,
+          (rand() - 0.5) * 0.72,
         ),
       });
     }
@@ -588,12 +634,11 @@ function SpiralCometBeam({
     sGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
 
     return {
-      tubeMainGeo: tMain,
-      tubeSubGeo: tSub,
-      curveMain: splineMain,
-      curveSub: splineSub,
-      totalMainIndices: tMain.index ? tMain.index.count : 0,
-      totalSubIndices: tSub.index ? tSub.index.count : 0,
+      coreTubeGeo: cTube,
+      sheathTubeGeo: sTube,
+      curve: spline,
+      totalCoreIndices: cTube.index ? cTube.index.count : 0,
+      totalSheathIndices: sTube.index ? sTube.index.count : 0,
       sparkGeo: sGeo,
       sparkData: sparkMeta,
     };
@@ -602,10 +647,10 @@ function SpiralCometBeam({
   const sparkMat = useMemo(
     () =>
       new THREE.PointsMaterial({
-        color: '#FFE5A8',
-        size: 0.13,
+        color: '#FFE6B0',
+        size: 0.125,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.94,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -615,160 +660,191 @@ function SpiralCometBeam({
 
   useEffect(() => {
     return () => {
-      tubeMainGeo.dispose();
-      tubeSubGeo.dispose();
+      coreTubeGeo.dispose();
+      sheathTubeGeo.dispose();
       sparkGeo.dispose();
       sparkMat.dispose();
     };
-  }, [tubeMainGeo, tubeSubGeo, sparkGeo, sparkMat]);
+  }, [coreTubeGeo, sheathTubeGeo, sparkGeo, sparkMat]);
 
-  const headPointMain = useMemo(() => new THREE.Vector3(), []);
-  const headPointSub = useMemo(() => new THREE.Vector3(), []);
+  const headPoint = useMemo(() => new THREE.Vector3(), []);
 
   useFrame(() => {
     const t = elapsedRef.current;
     const theme = TREE_THEMES[themeId];
-    const progress = easeInOutCubic(clamp01(t / PHASE1_END));
-    const subProgress = clamp01((progress - 0.04) / 0.96);
-    const fadeOut =
-      t <= PHASE1_END ? 1 : t < PHASE3_END - 0.5 ? 1 - easeOutCubic((t - PHASE1_END) / 2.2) : 0;
 
-    tubeMainGeo.setDrawRange(0, fadeOut > 0.01 ? Math.floor(progress * totalMainIndices) : 0);
-    tubeSubGeo.setDrawRange(0, fadeOut > 0.01 ? Math.floor(subProgress * totalSubIndices) : 0);
-
-    if (tubeMainMatRef.current) {
-      tubeMainMatRef.current.color.set(theme.ribbonGold).multiplyScalar(1.85);
-      tubeMainMatRef.current.opacity = fadeOut * 0.92;
-      tubeMainMatRef.current.visible = fadeOut > 0.01;
-    }
-    if (tubeSubMatRef.current) {
-      tubeSubMatRef.current.color.set(theme.ribbonAccent).multiplyScalar(1.65);
-      tubeSubMatRef.current.opacity = fadeOut * 0.78;
-      tubeSubMatRef.current.visible = fadeOut > 0.01;
-    }
-
-    const showHead = t <= PHASE1_END + 0.12;
-    if (headMainRef.current) {
-      headMainRef.current.visible = showHead;
-      if (showHead) {
-        curveMain.getPoint(progress, headPointMain);
-        headMainRef.current.position.copy(headPointMain);
-        headMainRef.current.scale.setScalar(0.88 + Math.sin(t * 20) * 0.16);
+    // 0.0–0.6s 湖心点火光滴从低空坠落湖面
+    if (dropRef.current) {
+      const showDrop = t < PHASE0_IGNITE_END + 0.08;
+      dropRef.current.visible = showDrop;
+      if (showDrop) {
+        const dp = clamp01(t / PHASE0_IGNITE_END);
+        const startPt = curve.getPoint(0);
+        const yDrop = THREE.MathUtils.lerp(TREE_BASE_Y + 2.4, TREE_BASE_Y - 0.1, dp * dp);
+        dropRef.current.position.set(
+          THREE.MathUtils.lerp(0, startPt.x, Math.pow(dp, 3)),
+          yDrop,
+          THREE.MathUtils.lerp(0, startPt.z, Math.pow(dp, 3)),
+        );
+        const s = dp < 0.8 ? 1.0 : 1 + (dp - 0.8) * 3.0;
+        dropRef.current.scale.setScalar(s);
       }
     }
-    if (headSubRef.current) {
-      headSubRef.current.visible = showHead && subProgress > 0.02;
-      if (showHead && subProgress > 0.02) {
-        curveSub.getPoint(subProgress, headPointSub);
-        headSubRef.current.position.copy(headPointSub);
-        headSubRef.current.scale.setScalar(0.75 + Math.cos(t * 18) * 0.14);
+
+    const rawProgress = clamp01((t - PHASE0_IGNITE_END) / (PHASE1_END - PHASE0_IGNITE_END));
+    const progress = easeInOutCubic(rawProgress);
+    const fadeOut =
+      t <= PHASE1_END ? 1 : t < PHASE3_END - 0.6 ? 1 - easeOutCubic((t - PHASE1_END) / 2.4) : 0;
+
+    coreTubeGeo.setDrawRange(0, fadeOut > 0.01 && rawProgress > 0 ? Math.floor(progress * totalCoreIndices) : 0);
+    sheathTubeGeo.setDrawRange(0, fadeOut > 0.01 && rawProgress > 0 ? Math.floor(progress * totalSheathIndices) : 0);
+
+    if (coreMatRef.current) {
+      coreMatRef.current.color.set('#FFF9E8').multiplyScalar(2.0);
+      coreMatRef.current.opacity = fadeOut * 0.96;
+      coreMatRef.current.visible = fadeOut > 0.01 && rawProgress > 0;
+    }
+    if (sheathMatRef.current) {
+      sheathMatRef.current.color.set(theme.ribbonAccent).lerp(SCRATCH_COLOR.set(theme.ribbonGold), 0.35).multiplyScalar(1.45);
+      sheathMatRef.current.opacity = fadeOut * 0.36;
+      sheathMatRef.current.visible = fadeOut > 0.01 && rawProgress > 0;
+    }
+
+    if (headRef.current) {
+      const showHead = rawProgress > 0 && t <= PHASE1_END + 0.14;
+      headRef.current.visible = showHead;
+      if (showHead) {
+        curve.getPoint(progress, headPoint);
+        headRef.current.position.copy(headPoint);
+        headRef.current.scale.setScalar(0.92 + Math.sin(t * 22) * 0.16);
       }
     }
 
     if (sparksRef.current) {
-      sparksRef.current.visible = fadeOut > 0.01;
-      sparkMat.color.set(theme.ribbonAccent).lerp(WARM_WHITE, 0.48).multiplyScalar(1.45);
-      sparkMat.opacity = fadeOut * 0.9;
-      const attr = sparkGeo.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < COMET_SPARK_COUNT; i += 1) {
-        const s = sparkData[i];
-        if (s.u > progress) {
-          attr.setXYZ(i, 0, -999, 0);
-          continue;
+      const active = fadeOut > 0.01 && rawProgress > 0;
+      sparksRef.current.visible = active;
+      if (active) {
+        sparkMat.color.set(theme.ribbonAccent).lerp(WARM_WHITE, 0.52).multiplyScalar(1.48);
+        sparkMat.opacity = fadeOut * 0.92;
+        const attr = sparkGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < COMET_SPARK_COUNT; i += 1) {
+          const s = sparkData[i];
+          if (s.u > progress) {
+            attr.setXYZ(i, 0, -999, 0);
+            continue;
+          }
+          const birthTime = PHASE0_IGNITE_END + s.u * (PHASE1_END - PHASE0_IGNITE_END);
+          const age = Math.max(0, t - birthTime);
+          const driftScale = Math.min(1.5, age * 0.52);
+          attr.setXYZ(
+            i,
+            s.base.x + s.drift.x * driftScale,
+            s.base.y + s.drift.y * driftScale,
+            s.base.z + s.drift.z * driftScale,
+          );
         }
-        const age = Math.max(0, t - s.u * PHASE1_END);
-        const driftScale = Math.min(1.4, age * 0.55);
-        attr.setXYZ(
-          i,
-          s.base.x + s.drift.x * driftScale,
-          s.base.y + s.drift.y * driftScale,
-          s.base.z + s.drift.z * driftScale,
-        );
+        attr.needsUpdate = true;
       }
-      attr.needsUpdate = true;
     }
   });
 
   return (
     <group>
-      <mesh geometry={tubeMainGeo}>
+      {/* 0.0–0.6s 落湖点火光滴 */}
+      <mesh ref={dropRef}>
+        <sphereGeometry args={[0.14, 14, 10]} />
+        <meshBasicMaterial color={new THREE.Color('#FFF6D6').multiplyScalar(2.4)} toneMapped={false} />
+      </mesh>
+
+      {/* 单根星尘光刃：细锐炽热金白核 + 柔雾粉金光鞘 */}
+      <mesh geometry={coreTubeGeo}>
         <meshBasicMaterial
-          ref={tubeMainMatRef}
-          color="#FFE394"
+          ref={coreMatRef}
+          color="#FFF9E8"
           transparent
-          opacity={0.92}
+          opacity={0.96}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
         />
       </mesh>
-      <mesh geometry={tubeSubGeo}>
+      <mesh geometry={sheathTubeGeo}>
         <meshBasicMaterial
-          ref={tubeSubMatRef}
-          color="#FF78C2"
+          ref={sheathMatRef}
+          color="#FF90CC"
           transparent
-          opacity={0.78}
+          opacity={0.36}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
         />
       </mesh>
+
+      {/* 1,000 颗随风飘散的碎钻尾迹 */}
       <points ref={sparksRef} geometry={sparkGeo} material={sparkMat} frustumCulled={false} />
-      <group ref={headMainRef}>
+
+      {/* 彗星亮头 */}
+      <group ref={headRef}>
         <mesh>
-          <sphereGeometry args={[0.15, 14, 10]} />
-          <meshBasicMaterial color={new THREE.Color('#FFF9E2').multiplyScalar(2.4)} toneMapped={false} />
+          <sphereGeometry args={[0.16, 14, 10]} />
+          <meshBasicMaterial color={new THREE.Color('#FFFBF0').multiplyScalar(2.6)} toneMapped={false} />
         </mesh>
         <mesh>
-          <sphereGeometry args={[0.32, 14, 10]} />
+          <sphereGeometry args={[0.38, 14, 10]} />
           <meshBasicMaterial
-            color={new THREE.Color('#FF92CA').multiplyScalar(1.5)}
+            color={new THREE.Color('#FF92CA').multiplyScalar(1.55)}
             transparent
-            opacity={0.5}
+            opacity={0.48}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
             toneMapped={false}
           />
         </mesh>
-        <pointLight color="#FFE39E" intensity={7.5} distance={11} decay={2} />
-      </group>
-      <group ref={headSubRef}>
-        <mesh>
-          <sphereGeometry args={[0.1, 12, 8]} />
-          <meshBasicMaterial color={new THREE.Color('#FFD2EC').multiplyScalar(2.1)} toneMapped={false} />
-        </mesh>
+        <pointLight color="#FFE5A4" intensity={8.5} distance={13} decay={2} />
       </group>
     </group>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* Phase 2：珠宝级 20 切面 3D 钻石五角星 + 金丝镂空框 + 36 颗微钻环      */
+/* Phase 2：可点击 20 切面钻石星 + 宽银幕水平耀斑 + 长按许愿烟花爆发       */
 /* ------------------------------------------------------------------ */
 
 function ApexStarBurst({
   elapsedRef,
   themeId,
   scatterRef,
+  fireworkToken,
+  starFlareToken,
+  onStarClick,
 }: {
   elapsedRef: React.MutableRefObject<number>;
   themeId: keyof typeof TREE_THEMES;
   scatterRef: React.MutableRefObject<number>;
+  fireworkToken: number;
+  starFlareToken: number;
+  onStarClick: () => void;
 }) {
   const starGroupRef = useRef<THREE.Group>(null);
-  const starInnerRef = useRef<THREE.Mesh>(null);
   const filigreeRef = useRef<THREE.Mesh>(null);
   const haloSpriteRef = useRef<THREE.Sprite>(null);
+  const anamorphicRef = useRef<THREE.Sprite>(null);
   const microDiamondsRef = useRef<THREE.Points>(null);
   const ring1Ref = useRef<THREE.Mesh>(null);
   const ring2Ref = useRef<THREE.Mesh>(null);
   const sparksRef = useRef<THREE.InstancedMesh>(null);
 
+  const lastFireworkRef = useRef(fireworkToken);
+  const lastStarFlareRef = useRef(starFlareToken);
+  const extraBurstAgeRef = useRef(-1);
+  const flareAgeRef = useRef(-1);
+  const spinBoostRef = useRef(0);
+
   const starGeo = useMemo(() => createFaceted3DStarGeometry(0.62, 0.245, 0.21), []);
   const filigreeGeo = useMemo(() => createStarFiligreeFrameGeometry(0.77, 0.305), []);
   const haloTexture = useMemo(createSoftStarHaloTexture, []);
+  const anamorphicTexture = useMemo(createAnamorphicFlareTexture, []);
 
-  // 高定珠宝切面材质：高金属度 + 锐利平切面高光，发光强度克制，让 20 个钻石切面棱角分明！
   const starMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
@@ -793,6 +869,19 @@ function ApexStarBurst({
         toneMapped: false,
       }),
     [],
+  );
+
+  const anamorphicMat = useMemo(
+    () =>
+      new THREE.SpriteMaterial({
+        map: anamorphicTexture,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [anamorphicTexture],
   );
 
   const microDiamondGeo = useMemo(() => {
@@ -837,13 +926,13 @@ function ApexStarBurst({
     [],
   );
 
-  const sparkGeo = useMemo(() => new THREE.OctahedronGeometry(0.052, 0), []);
+  const sparkGeo = useMemo(() => new THREE.OctahedronGeometry(0.056, 0), []);
   const sparkMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color('#FFF2C0').multiplyScalar(1.9),
+        color: '#FFFFFF',
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.96,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -853,16 +942,17 @@ function ApexStarBurst({
 
   const bursts = useMemo(() => {
     const rand = createSeededRandom(20270505);
-    return Array.from({ length: APEX_BURST_COUNT }, () => {
+    return Array.from({ length: APEX_BURST_COUNT }, (_, idx) => {
       const theta = rand() * Math.PI * 2;
       const phi = Math.acos(2 * rand() - 1);
-      const speed = 2.6 + rand() * 5.4;
+      const speed = 2.8 + rand() * 6.2;
       return {
         vx: Math.sin(phi) * Math.cos(theta) * speed,
-        vy: Math.cos(phi) * speed * 0.9 + 0.8,
+        vy: Math.cos(phi) * speed * 0.92 + 1.0,
         vz: Math.sin(phi) * Math.sin(theta) * speed,
-        life: 0.95 + rand() * 0.95,
-        size: 0.55 + rand() * 1.05,
+        life: 1.05 + rand() * 1.15,
+        size: 0.55 + rand() * 1.1,
+        colorIdx: idx % 4,
       };
     });
   }, []);
@@ -873,12 +963,25 @@ function ApexStarBurst({
   const scratchMat = useMemo(() => new THREE.Matrix4(), []);
 
   useEffect(() => {
+    const mesh = sparksRef.current;
+    if (!mesh) return;
+    const theme = TREE_THEMES[themeId];
+    for (let i = 0; i < APEX_BURST_COUNT; i += 1) {
+      SCRATCH_COLOR.set(theme.ornaments[bursts[i].colorIdx]).multiplyScalar(1.8);
+      mesh.setColorAt(i, SCRATCH_COLOR);
+    }
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [themeId, bursts]);
+
+  useEffect(() => {
     return () => {
       starGeo.dispose();
       filigreeGeo.dispose();
       haloTexture.dispose();
+      anamorphicTexture.dispose();
       starMat.dispose();
       filigreeMat.dispose();
+      anamorphicMat.dispose();
       microDiamondGeo.dispose();
       ring1Mat.dispose();
       ring2Mat.dispose();
@@ -889,8 +992,10 @@ function ApexStarBurst({
     starGeo,
     filigreeGeo,
     haloTexture,
+    anamorphicTexture,
     starMat,
     filigreeMat,
+    anamorphicMat,
     microDiamondGeo,
     ring1Mat,
     ring2Mat,
@@ -898,10 +1003,33 @@ function ApexStarBurst({
     sparkMat,
   ]);
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
+    const safeDt = Math.min(delta, 0.05);
     const t = elapsedRef.current;
     const theme = TREE_THEMES[themeId];
     const scatter = scatterRef.current;
+
+    if (fireworkToken !== lastFireworkRef.current) {
+      lastFireworkRef.current = fireworkToken;
+      extraBurstAgeRef.current = 0;
+      flareAgeRef.current = 0;
+      spinBoostRef.current = Math.PI * 2;
+    }
+    if (starFlareToken !== lastStarFlareRef.current) {
+      lastStarFlareRef.current = starFlareToken;
+      flareAgeRef.current = 0;
+      spinBoostRef.current = Math.PI * 2;
+    }
+
+    if (extraBurstAgeRef.current >= 0) {
+      extraBurstAgeRef.current += safeDt;
+      if (extraBurstAgeRef.current > 2.4) extraBurstAgeRef.current = -1;
+    }
+    if (flareAgeRef.current >= 0) {
+      flareAgeRef.current += safeDt;
+      if (flareAgeRef.current > 1.6) flareAgeRef.current = -1;
+    }
+    spinBoostRef.current = THREE.MathUtils.damp(spinBoostRef.current, 0, 3.6, safeDt);
 
     starMat.color.set(theme.starCore);
     starMat.emissive.set(theme.ribbonGold);
@@ -915,16 +1043,19 @@ function ApexStarBurst({
       return;
     }
 
-    const since = t - PHASE1_END;
-    const grow = since < 0.78 ? easeOutBack(since / 0.78) : 1;
+    const sinceIntro = t - PHASE1_END;
+    // 烟花/冲击波以开场引爆或长按许愿爆发中的较新一次为准
+    const activeBurstAge =
+      extraBurstAgeRef.current >= 0 ? extraBurstAgeRef.current : sinceIntro;
+
+    const grow = sinceIntro < 0.78 ? easeOutBack(sinceIntro / 0.78) : 1;
     const pulse = 1 + Math.sin(t * 2.2) * 0.04;
 
     if (starGroupRef.current) {
       starGroupRef.current.visible = true;
       starGroupRef.current.position.y = STAR_APEX_Y + scatter * 0.9;
-      // 柔和朝向镜头 + 优雅立体倾角摆动，让 20 个钻石切面在灯光下不断闪耀流动高光！
       const camYaw = Math.atan2(state.camera.position.x, state.camera.position.z);
-      starGroupRef.current.rotation.y = camYaw + Math.sin(t * 1.25) * 0.42;
+      starGroupRef.current.rotation.y = camYaw + Math.sin(t * 1.25) * 0.4 + spinBoostRef.current;
       starGroupRef.current.rotation.x = Math.sin(t * 0.95) * 0.12;
       starGroupRef.current.rotation.z = Math.cos(t * 0.78) * 0.06;
       starGroupRef.current.scale.setScalar(Math.max(0.001, grow * pulse * (1 + scatter * 0.16)));
@@ -941,36 +1072,50 @@ function ApexStarBurst({
       haloSpriteRef.current.scale.set(haloScale, haloScale, 1);
     }
 
+    // 电影级变形宽银幕水平耀斑（开场顶星引爆 & 戳顶星 / 长按烟花时横贯绽放！）
+    const activeFlareAge = flareAgeRef.current >= 0 ? flareAgeRef.current : sinceIntro;
+    if (anamorphicRef.current) {
+      const flareVisible = activeFlareAge >= 0 && activeFlareAge < 1.55;
+      anamorphicRef.current.visible = flareVisible;
+      if (flareVisible) {
+        const fp = activeFlareAge / 1.55;
+        const flareWidth = 2.2 + easeOutCubic(Math.min(1, fp * 2.2)) * 12.5;
+        const flareHeight = 0.82 * (1 - fp * 0.65);
+        anamorphicRef.current.scale.set(flareWidth, flareHeight, 1);
+        anamorphicMat.opacity = Math.pow(1 - fp, 1.5) * 0.95;
+      }
+    }
+
     if (ring1Ref.current) {
-      const p1 = clamp01(since / 1.18);
+      const p1 = clamp01(activeBurstAge / 1.2);
       ring1Ref.current.visible = p1 < 1;
-      ring1Ref.current.scale.setScalar(0.2 + easeOutCubic(p1) * 5.0);
-      ring1Mat.opacity = (1 - easeOutCubic(p1)) * 0.9;
+      ring1Ref.current.scale.setScalar(0.2 + easeOutCubic(p1) * 5.4);
+      ring1Mat.opacity = (1 - easeOutCubic(p1)) * 0.92;
     }
     if (ring2Ref.current) {
-      const p2 = clamp01((since - 0.14) / 1.28);
+      const p2 = clamp01((activeBurstAge - 0.14) / 1.32);
       ring2Ref.current.visible = p2 > 0 && p2 < 1;
-      ring2Ref.current.scale.setScalar(0.2 + easeOutCubic(p2) * 5.8);
-      ring2Mat.opacity = (1 - easeOutCubic(p2)) * 0.72;
+      ring2Ref.current.scale.setScalar(0.2 + easeOutCubic(p2) * 6.4);
+      ring2Mat.opacity = (1 - easeOutCubic(p2)) * 0.74;
     }
 
     if (sparksRef.current) {
-      const showSparks = since < 2.1;
+      const showSparks = activeBurstAge >= 0 && activeBurstAge < 2.25;
       sparksRef.current.visible = showSparks;
       if (showSparks) {
         for (let i = 0; i < APEX_BURST_COUNT; i += 1) {
           const b = bursts[i];
-          if (since >= b.life) {
+          if (activeBurstAge >= b.life) {
             scratchScale.set(0, 0, 0);
             scratchMat.compose(scratchPos.set(0, -999, 0), scratchQuat, scratchScale);
             sparksRef.current.setMatrixAt(i, scratchMat);
             continue;
           }
-          const drag = (1 - Math.exp(-2.3 * since)) / 2.3;
+          const drag = (1 - Math.exp(-2.2 * activeBurstAge)) / 2.2;
           const x = b.vx * drag;
-          const y = STAR_APEX_Y + b.vy * drag - 1.35 * since * since;
+          const y = STAR_APEX_Y + b.vy * drag - 1.38 * activeBurstAge * activeBurstAge;
           const z = b.vz * drag;
-          const fade = Math.max(0, 1 - since / b.life);
+          const fade = Math.max(0, 1 - activeBurstAge / b.life);
           const s = b.size * fade;
           scratchPos.set(x, y, z);
           scratchScale.set(s, s, s);
@@ -982,14 +1127,27 @@ function ApexStarBurst({
     }
   });
 
+  const handleStarPointerClick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    onStarClick();
+  };
+
   return (
     <group>
-      <group ref={starGroupRef} position={[0, STAR_APEX_Y, 0]}>
-        {/* 主 20 切面 3D 钻石星核 */}
-        <mesh ref={starInnerRef} geometry={starGeo} material={starMat} />
-        {/* 细金丝镂空外星框 */}
+      <group
+        ref={starGroupRef}
+        position={[0, STAR_APEX_Y, 0]}
+        onClick={handleStarPointerClick}
+        onPointerOver={(event) => {
+          event.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = '';
+        }}
+      >
+        <mesh geometry={starGeo} material={starMat} />
         <mesh ref={filigreeRef} geometry={filigreeGeo} material={filigreeMat} />
-        {/* 36 颗环绕碎钻微粒 */}
         <points ref={microDiamondsRef} geometry={microDiamondGeo}>
           <pointsMaterial
             color="#FFF5DC"
@@ -1001,7 +1159,6 @@ function ApexStarBurst({
             toneMapped={false}
           />
         </points>
-        {/* 柔和光学星辉柔光精灵 */}
         <sprite ref={haloSpriteRef}>
           <spriteMaterial
             map={haloTexture}
@@ -1012,7 +1169,15 @@ function ApexStarBurst({
             toneMapped={false}
           />
         </sprite>
-        {/* 切面轮廓补光：双侧冷暖微光让 20 个切面呈现明暗珠宝立体感 */}
+        {/* 变形宽银幕水平镜头耀斑 */}
+        <sprite ref={anamorphicRef} material={anamorphicMat} />
+
+        {/* 宽松隐形点击热区：轻松戳中树顶大星切换灯光秀 */}
+        <mesh>
+          <sphereGeometry args={[0.92, 10, 8]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        </mesh>
+
         <pointLight position={[0.7, 0.6, 0.9]} color="#FFF4D6" intensity={4.2} distance={12} decay={2} />
         <pointLight position={[-0.7, -0.3, 0.8]} color="#FF9CD0" intensity={2.4} distance={9} decay={2} />
       </group>
@@ -1044,7 +1209,7 @@ function ApexStarBurst({
 }
 
 /* ------------------------------------------------------------------ */
-/* 7 层自然垂坠悬链线 3D 珍珠挂链（420 颗珠光珍珠 InstancedMesh）         */
+/* 7 层微风轻摆悬链线 3D 珍珠挂链                                        */
 /* ------------------------------------------------------------------ */
 
 function PearlGarlands({
@@ -1080,6 +1245,8 @@ function PearlGarlands({
       nebulaPos: THREE.Vector3;
       birth: number;
       scale: number;
+      swayAmp: number;
+      phase: number;
     }> = [];
 
     const tierHeights = [0.12, 0.24, 0.36, 0.48, 0.6, 0.72, 0.83];
@@ -1096,7 +1263,6 @@ function PearlGarlands({
         for (let k = 0; k < pearlsPerScallop; k += 1) {
           const u = k / pearlsPerScallop;
           const angle = THREE.MathUtils.lerp(a0, a1, u);
-          // 经典悬链线垂坠弧度：中间珍珠自然下垂
           const sag = Math.sin(u * Math.PI) * (0.26 * (1 - hNorm * 0.45));
           const radBoost = Math.sin(u * Math.PI) * 0.08;
           const pr = r + radBoost;
@@ -1113,7 +1279,9 @@ function PearlGarlands({
               Math.sin(nebPhi) * Math.sin(nebTheta) * nebR,
             ),
             birth: clamp01((1 - hNorm) * 0.72 + 0.06 + u * 0.04),
-            scale: 0.85 + Math.sin(u * Math.PI) * 0.42, // 弧底中央大珍珠，两侧渐小
+            scale: 0.85 + Math.sin(u * Math.PI) * 0.42,
+            swayAmp: Math.sin(u * Math.PI) * 0.032,
+            phase: s * 0.9 + tIdx * 1.3,
           });
         }
       }
@@ -1127,8 +1295,7 @@ function PearlGarlands({
   const scratchMat = useMemo(() => new THREE.Matrix4(), []);
 
   useEffect(() => {
-    const theme = TREE_THEMES[themeId];
-    material.emissive.set(theme.ribbonGold);
+    material.emissive.set(TREE_THEMES[themeId].ribbonGold);
   }, [themeId, material]);
 
   useEffect(() => {
@@ -1158,11 +1325,12 @@ function PearlGarlands({
         mesh.setMatrixAt(i, scratchMat);
         continue;
       }
+      const breeze = Math.sin(t * 1.7 + it.phase) * it.swayAmp;
       const tx = it.treePos.x * cosS - it.treePos.z * sinS;
       const tz = it.treePos.x * sinS + it.treePos.z * cosS;
       scratchPos.set(
-        THREE.MathUtils.lerp(tx, it.nebulaPos.x, scatterSmooth),
-        THREE.MathUtils.lerp(it.treePos.y, it.nebulaPos.y, scatterSmooth),
+        THREE.MathUtils.lerp(tx + breeze, it.nebulaPos.x, scatterSmooth),
+        THREE.MathUtils.lerp(it.treePos.y + Math.abs(breeze) * 0.35, it.nebulaPos.y, scatterSmooth),
         THREE.MathUtils.lerp(tz, it.nebulaPos.z, scatterSmooth),
       );
       scratchScale.setScalar(easeOutBack(localGrow) * it.scale);
@@ -1182,7 +1350,7 @@ function PearlGarlands({
 }
 
 /* ------------------------------------------------------------------ */
-/* 多造型高定挂件（切面水晶水滴 + 迷你 3D 小星挂坠 + 金属珠光球）          */
+/* 多造型微风轻摆高定挂件（切面水晶水滴 + 迷你 3D 小星 + 珍珠挂球）        */
 /* ------------------------------------------------------------------ */
 
 function HauteOrnaments({
@@ -1317,7 +1485,7 @@ function HauteOrnaments({
     const updateGroup = (
       mesh: THREE.InstancedMesh | null,
       list: typeof drops,
-      spinSelf: boolean,
+      mode: 'drop' | 'star' | 'bauble',
     ) => {
       if (!mesh) return;
       for (let i = 0; i < list.length; i += 1) {
@@ -1336,8 +1504,16 @@ function HauteOrnaments({
           THREE.MathUtils.lerp(it.treePos.y, it.nebulaPos.y + Math.sin(t + it.phase) * 0.25, scatterSmooth),
           THREE.MathUtils.lerp(tz, it.nebulaPos.z, scatterSmooth),
         );
-        if (spinSelf) {
-          scratchEuler.set(0, t * 0.9 + it.phase, Math.sin(t * 1.4 + it.phase) * 0.15);
+        if (mode === 'star') {
+          scratchEuler.set(0, t * 0.9 + it.phase, Math.sin(t * 1.4 + it.phase) * 0.16);
+          scratchQuat.setFromEuler(scratchEuler);
+        } else if (mode === 'drop') {
+          // 水晶水滴微风自然钟摆轻晃
+          scratchEuler.set(
+            Math.sin(t * 1.6 + it.phase) * 0.12,
+            0,
+            Math.cos(t * 1.35 + it.phase) * 0.12,
+          );
           scratchQuat.setFromEuler(scratchEuler);
         } else {
           scratchQuat.identity();
@@ -1350,9 +1526,9 @@ function HauteOrnaments({
       mesh.instanceMatrix.needsUpdate = true;
     };
 
-    updateGroup(dropRef.current, drops, false);
-    updateGroup(miniStarRef.current, miniStars, true);
-    updateGroup(baubleRef.current, baubles, false);
+    updateGroup(dropRef.current, drops, 'drop');
+    updateGroup(miniStarRef.current, miniStars, 'star');
+    updateGroup(baubleRef.current, baubles, 'bauble');
   });
 
   return (
@@ -1365,7 +1541,7 @@ function HauteOrnaments({
 }
 
 /* ------------------------------------------------------------------ */
-/* 树底晶莹礼盒剪影 + 稀疏雪晶落入银河涟漪 + 前景电影虚化星尘             */
+/* 树底晶莹礼盒剪影 + 稀疏雪晶落入银河涟漪 + 前景柔焦星尘                 */
 /* ------------------------------------------------------------------ */
 
 function BaseCrystalGifts({
@@ -1487,9 +1663,9 @@ function createBokehTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-    grad.addColorStop(0, 'rgba(255, 224, 244, 0.35)');
-    grad.addColorStop(0.62, 'rgba(255, 198, 232, 0.16)');
-    grad.addColorStop(0.84, 'rgba(255, 236, 200, 0.22)');
+    grad.addColorStop(0, 'rgba(255, 224, 244, 0.32)');
+    grad.addColorStop(0.62, 'rgba(255, 198, 232, 0.14)');
+    grad.addColorStop(0.84, 'rgba(255, 236, 200, 0.2)');
     grad.addColorStop(1, 'rgba(255, 236, 200, 0)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
@@ -1542,9 +1718,9 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
     for (let i = 0; i < BG_STAR_COUNT; i += 1) {
       const theta = rand() * Math.PI * 2;
       const phi = Math.acos(2 * rand() - 1);
-      const r = 24 + rand() * 34;
+      const r = 26 + rand() * 32;
       pos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
-      pos[i * 3 + 1] = Math.cos(phi) * r;
+      pos[i * 3 + 1] = Math.max(-2, Math.cos(phi) * r);
       pos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
     }
     const g = new THREE.BufferGeometry();
@@ -1581,7 +1757,7 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
         x,
         y,
         z,
-        speed: 0.42 + rand() * 0.52,
+        speed: 0.42 + rand() * 0.5,
         sway: 0.35 + rand() * 0.55,
         phase: rand() * Math.PI * 2,
       };
@@ -1615,12 +1791,9 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;
     const safeDt = Math.min(delta, 0.05);
-    if (bgStarsRef.current) {
-      bgStarsRef.current.rotation.y = t * 0.015;
-    }
-    if (bokehRef.current) {
-      bokehRef.current.rotation.y = -t * 0.03;
-    }
+    if (bgStarsRef.current) bgStarsRef.current.rotation.y = t * 0.014;
+    if (bokehRef.current) bokehRef.current.rotation.y = -t * 0.028;
+
     if (snowRef.current) {
       const attr = snowGeo.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < SNOW_COUNT; i += 1) {
@@ -1629,8 +1802,7 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
         const wx = s.x + Math.sin(t * s.sway + s.phase) * 0.4;
         const wz = s.z + Math.cos(t * s.sway * 0.8 + s.phase) * 0.4;
         if (s.y < TREE_BASE_Y - 0.14) {
-          // 落在地面银河盘范围内的雪花化作一圈轻盈粉金涟漪
-          if (wx * wx + wz * wz < 32) {
+          if (wx * wx + wz * wz < 34) {
             const slot = ripples.current[rippleCursorRef.current];
             rippleCursorRef.current = (rippleCursorRef.current + 1) % SNOW_RIPPLE_POOL;
             slot.active = true;
@@ -1681,9 +1853,9 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
       <points ref={bgStarsRef} geometry={bgGeo} frustumCulled={false}>
         <pointsMaterial
           color="#FFF2FB"
-          size={0.13}
+          size={0.14}
           transparent
-          opacity={0.72}
+          opacity={0.78}
           sizeAttenuation
           depthWrite={false}
           blending={THREE.AdditiveBlending}
@@ -1693,9 +1865,9 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
         <pointsMaterial
           map={bokehTexture}
           color={theme.foliageLight}
-          size={1.25}
+          size={1.2}
           transparent
-          opacity={0.28}
+          opacity={0.24}
           sizeAttenuation
           depthWrite={false}
           blending={THREE.AdditiveBlending}
@@ -1707,7 +1879,7 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
           color={theme.foliageTip}
           size={0.34}
           transparent
-          opacity={0.62}
+          opacity={0.6}
           sizeAttenuation
           depthWrite={false}
           blending={THREE.AdditiveBlending}
@@ -1723,10 +1895,7 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
 }
 
 /* ------------------------------------------------------------------ */
-/* 电影导演级运镜引擎：                                                 */
-/* - 开场 0–7.4s：四幕变速一镜到底（动态 FOV 62°↔36° + Dutch Roll + 微震）； */
-/* - 成型后 7.4s+：高定广告 4 机位丝滑滑轨巡航（全景/仰望/微距珍珠/高空俯瞰）；*/
-/* - 星海绽放：超光速俯冲穿入粉金星云正中央（FOV 拉宽 64°）！              */
+/* 震撼宏观拉远开场运镜（0–8.2s）+ 高定 4 机位大片滑轨巡航（8.2s+）       */
 /* ------------------------------------------------------------------ */
 
 function evalLuxuryCruiseShot(
@@ -1742,46 +1911,46 @@ function evalLuxuryCruiseShot(
   const eased = easeInOutCubic(s);
 
   if (shotIndex === 0) {
-    // 机位 A · 黄金英雄全景：从容舒展弧线，完整呈现整树与银河底盘
-    const angle = 4.65 + eased * 0.85;
+    // 机位 A · 黄金英雄全景（将雪山、极光、弯月、圣诞树与冰湖倒影一镜收尽）
+    const angle = 0.25 + eased * 0.72;
     const r = heroDist + Math.sin(s * Math.PI) * 0.55;
-    const y = THREE.MathUtils.lerp(1.15, 1.45, eased);
-    outPos.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
+    const y = THREE.MathUtils.lerp(1.15, 1.48, eased);
+    outPos.set(Math.sin(angle) * r, y, Math.cos(angle) * r);
     outTarget.set(0, 0.48, 0);
     return { fov: baseFov, roll: 0 };
   }
 
   if (shotIndex === 1) {
-    // 机位 B · 极低机位仰望圣殿：贴近地面晶莹礼盒与星轨，大广角仰拍直插星海
-    const angle = 5.5 + eased * 0.78;
-    const r = heroDist * 0.58;
-    const y = THREE.MathUtils.lerp(-2.55, -2.05, eased);
-    outPos.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
-    outTarget.set(0, THREE.MathUtils.lerp(1.55, 2.05, eased), 0);
-    return { fov: baseFov + 10, roll: 0.035 * Math.sin(s * Math.PI) };
+    // 机位 B · 贴湖圣殿仰望（掠过树底星光小火车与冰湖倒影，仰望星塔直插极光）
+    const angle = 0.97 + eased * 0.78;
+    const r = heroDist * 0.56;
+    const y = THREE.MathUtils.lerp(-2.55, -2.0, eased);
+    outPos.set(Math.sin(angle) * r, y, Math.cos(angle) * r);
+    outTarget.set(0, THREE.MathUtils.lerp(1.5, 2.05, eased), 0);
+    return { fov: baseFov + 10, roll: 0.032 * Math.sin(s * Math.PI) };
   }
 
   if (shotIndex === 2) {
-    // 机位 C · 长焦微距横移扫掠珍珠挂链与水晶水滴：36° 长焦贴身掠影
-    const angle = 6.28 + eased * 0.92;
+    // 机位 C · 长焦微距扫掠珍珠挂链与水晶水滴
+    const angle = 1.75 + eased * 0.88;
     const r = isPortrait ? 5.9 : 4.65;
-    const y = THREE.MathUtils.lerp(1.2, -0.55, eased);
-    outPos.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
+    const y = THREE.MathUtils.lerp(1.15, -0.55, eased);
+    outPos.set(Math.sin(angle) * r, y, Math.cos(angle) * r);
     outTarget.set(
-      Math.cos(angle + 1.2) * 0.35,
+      Math.cos(angle) * 0.35,
       THREE.MathUtils.lerp(0.95, -0.35, eased),
-      Math.sin(angle + 1.2) * 0.35,
+      -Math.sin(angle) * 0.35,
     );
-    return { fov: 36, roll: -0.042 * Math.sin(s * Math.PI) };
+    return { fov: 36, roll: -0.04 * Math.sin(s * Math.PI) };
   }
 
-  // 机位 D · 45° 高空俯瞰星河漩涡：优雅升至树顶斜上方，俯视五角星与旋转银河
-  const angle = 7.2 + eased * 0.95;
+  // 机位 D · 45° 高空俯瞰星河冰湖漩涡
+  const angle = 2.63 + eased * 0.92;
   const r = heroDist * 0.78;
   const y = THREE.MathUtils.lerp(5.85, 6.45, eased);
-  outPos.set(Math.cos(angle) * r, y, Math.sin(angle) * r);
-  outTarget.set(0, THREE.MathUtils.lerp(0.6, -0.1, eased), 0);
-  return { fov: baseFov + 4, roll: 0.025 * Math.sin(s * Math.PI) };
+  outPos.set(Math.sin(angle) * r, y, Math.cos(angle) * r);
+  outTarget.set(0, THREE.MathUtils.lerp(0.55, -0.15, eased), 0);
+  return { fov: baseFov + 4, roll: 0.022 * Math.sin(s * Math.PI) };
 }
 
 function CinematicTreeCamera({
@@ -1800,21 +1969,18 @@ function CinematicTreeCamera({
 
   const isPortrait = size.width > 0 && size.height > size.width * 1.1;
   const baseFov = isPortrait ? 50 : 44;
-  const heroDist = isPortrait ? 14.8 : 11.2;
+  const heroDist = isPortrait ? 15.2 : 11.6;
 
   const desiredPos = useMemo(() => new THREE.Vector3(), []);
   const desiredTarget = useMemo(() => new THREE.Vector3(), []);
   const prevShotPos = useMemo(() => new THREE.Vector3(), []);
   const prevShotTarget = useMemo(() => new THREE.Vector3(), []);
-  const nextShotPos = useMemo(() => new THREE.Vector3(), []);
-  const nextShotTarget = useMemo(() => new THREE.Vector3(), []);
   const nebulaPos = useMemo(() => new THREE.Vector3(), []);
   const nebulaTarget = useMemo(() => new THREE.Vector3(), []);
   const initializedRef = useRef(false);
   const currentRollRef = useRef(0);
   const currentFovRef = useRef(baseFov);
 
-  // 点击重播时直接切回第 1 幕贴地广角开场机位，像影院预告片重新开播
   useEffect(() => {
     initializedRef.current = false;
   }, [replayToken]);
@@ -1826,7 +1992,6 @@ function CinematicTreeCamera({
     const scatter = scatterRef.current;
 
     if (!autoCamera) {
-      // 用户手动 360° 操控时，柔和回正 FOV 与滚转角
       if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - baseFov) > 0.08) {
         camera.fov = THREE.MathUtils.damp(camera.fov, baseFov, 5.0, safeDt);
         camera.updateProjectionMatrix();
@@ -1840,77 +2005,69 @@ function CinematicTreeCamera({
     let targetRoll = 0;
     let followLambda = 6.2;
 
-    if (t < PHASE1_END) {
-      // 第 1 幕 (0–2.85s)：贴地 62° 大广角极端仰望 + 带 5° 倾斜角穿越机贴身加速追光
-      const rawP = clamp01(t / PHASE1_END);
-      // Speed Ramp：前段沉稳蓄势，中后段加速甩尾攀升
-      const speedP = 0.28 * rawP + 0.72 * Math.pow(rawP, 1.55);
-      const angle = -0.75 + speedP * 3.55;
-      const radius = THREE.MathUtils.lerp(isPortrait ? 5.9 : 4.9, isPortrait ? 4.4 : 3.55, easeInOutCubic(rawP));
-      const camY = THREE.MathUtils.lerp(-2.95, 3.65, easeInOutCubic(rawP));
-      const lookY = THREE.MathUtils.lerp(-1.9, 4.3, Math.pow(rawP, 0.92));
+    if (t < PHASE0_IGNITE_END) {
+      // 0.0–0.6s：极低贴镜面冰湖近景，迎接粉金光滴破冰落湖
+      const p = easeOutCubic(t / PHASE0_IGNITE_END);
+      const angle = -0.35 + p * 0.12;
+      const radius = THREE.MathUtils.lerp(2.6, 3.6, p);
+      const camY = THREE.MathUtils.lerp(-2.45, -2.55, p);
+      desiredPos.set(Math.sin(angle) * radius, camY, Math.cos(angle) * radius);
+      desiredTarget.set(0, THREE.MathUtils.lerp(-2.2, -2.9, p), 0);
+      targetFov = 58;
+      targetRoll = 0;
+      followLambda = 8.0;
+    } else if (t < PHASE1_END) {
+      // 0.6–3.6s：震撼核心！单根 12 圈星尘光刃直冲云霄 + 镜头优雅大弧线仰升并持续宏大拉远（天地骤开！）
+      const p = clamp01((t - PHASE0_IGNITE_END) / (PHASE1_END - PHASE0_IGNITE_END));
+      const smoothP = easeInOutCubic(p);
+      // 面向弯月与极光主幕（-Z 方向作为背景，相机主要位于 +Z 弧段）
+      const angle = -0.23 + smoothP * 0.72;
+      const radius = THREE.MathUtils.lerp(3.6, heroDist * 0.86, Math.pow(p, 0.82));
+      const camY = THREE.MathUtils.lerp(-2.55, 2.25, smoothP);
+      const lookY = THREE.MathUtils.lerp(-2.5, 3.45, Math.pow(p, 0.92));
 
-      desiredPos.set(Math.cos(angle) * radius, camY, Math.sin(angle) * radius);
-      desiredTarget.set(Math.cos(angle + 1.1) * 0.22 * (1 - rawP), lookY, Math.sin(angle + 1.1) * 0.22 * (1 - rawP));
-      targetFov = THREE.MathUtils.lerp(62, 46, easeInOutCubic(rawP));
-      targetRoll = Math.sin(rawP * Math.PI) * 0.092; // +5.3° FPV 爬升倾斜感
-      followLambda = 7.4;
+      desiredPos.set(Math.sin(angle) * radius, camY, Math.cos(angle) * radius);
+      desiredTarget.set(0, lookY, 0);
+      targetFov = THREE.MathUtils.lerp(58, baseFov + 2, smoothP);
+      targetRoll = Math.sin(p * Math.PI) * 0.068; // 优雅 +3.9° 电影摇臂倾斜感
+      followLambda = 5.6;
     } else if (t < PHASE2_END) {
-      // 第 2 幕 (2.85–4.15s)：急停刹车切入 36° 长焦微距特写 + 0.18s 冲击微震 + 子弹时间掠过 20 切面星
+      // 3.6–4.8s：顶星引爆宽银幕水平耀斑 + 0.22s 冲击微震 + 缓慢推进定格 20 切面钻石星
       const p = clamp01((t - PHASE1_END) / (PHASE2_END - PHASE1_END));
-      const slowPan = easeOutCubic(p);
-      const angle = 2.8 + slowPan * 0.42;
-      const radius = THREE.MathUtils.lerp(isPortrait ? 4.4 : 3.55, isPortrait ? 3.9 : 3.15, slowPan);
-      const camY = THREE.MathUtils.lerp(3.65, 4.48, slowPan);
+      const slowP = easeOutCubic(p);
+      const angle = 0.49 - slowP * 0.14;
+      const radius = THREE.MathUtils.lerp(heroDist * 0.86, isPortrait ? 7.6 : 5.8, slowP);
+      const camY = THREE.MathUtils.lerp(2.25, 3.85, slowP);
 
-      // 撞击树顶刹那的 0.22s 电影冲击微震（高频衰减）
       const sinceImpact = t - PHASE1_END;
-      const shakeAmp = sinceImpact < 0.26 ? Math.exp(-sinceImpact * 14.0) * 0.095 : 0;
-      const shakeX = Math.sin(sinceImpact * 78.0) * shakeAmp;
-      const shakeY = Math.cos(sinceImpact * 92.0) * shakeAmp * 0.7;
+      const shakeAmp = sinceImpact < 0.24 ? Math.exp(-sinceImpact * 14.0) * 0.1 : 0;
+      const shakeX = Math.sin(sinceImpact * 76.0) * shakeAmp;
+      const shakeY = Math.cos(sinceImpact * 90.0) * shakeAmp * 0.7;
 
       desiredPos.set(
-        Math.cos(angle) * radius + shakeX,
+        Math.sin(angle) * radius + shakeX,
         camY + shakeY,
-        Math.sin(angle) * radius,
+        Math.cos(angle) * radius,
       );
-      // 三分法微偏轴构图，突出钻石星右侧高光切面与放射火花
-      desiredTarget.set(0.14 * (1 - p * 0.5), 4.32, 0);
-      targetFov = 36;
-      targetRoll = 0.015 * (1 - slowPan);
-      followLambda = 8.6;
-    } else if (t < PHASE3_FLYBY_END) {
-      // 第 3 幕前半 (4.15–5.55s)：顺着瀑布点亮的枝桠，贴身斜下俯冲掠过珍珠挂链与水晶水滴！
-      const p = easeInOutCubic((t - PHASE2_END) / (PHASE3_FLYBY_END - PHASE2_END));
-      const angle = 3.22 + p * 0.95;
-      const radius = THREE.MathUtils.lerp(isPortrait ? 3.9 : 3.15, isPortrait ? 5.4 : 4.35, p);
-      const camY = THREE.MathUtils.lerp(4.48, 0.22, p);
-      const lookY = THREE.MathUtils.lerp(4.32, 0.05, p);
-
-      desiredPos.set(Math.cos(angle) * radius, camY, Math.sin(angle) * radius);
-      desiredTarget.set(
-        Math.cos(angle + 1.3) * 0.42 * Math.sin(p * Math.PI),
-        lookY,
-        Math.sin(angle + 1.3) * 0.42 * Math.sin(p * Math.PI),
-      );
-      targetFov = THREE.MathUtils.lerp(36, 42, p);
-      targetRoll = -0.078 * Math.sin(p * Math.PI); // -4.5° 贴枝俯冲滑翔倾角
-      followLambda = 6.4;
-    } else if (t < PHASE3_END) {
-      // 第 3 幕后半 (5.55–7.4s)：希区柯克式摇臂大拉远 + 焦段舒展，宏大定格整棵 26,000 粒子高定圣诞树！
-      const p = easeInOutCubic((t - PHASE3_FLYBY_END) / (PHASE3_END - PHASE3_FLYBY_END));
-      const angle = 4.17 + p * 0.48;
-      const radius = THREE.MathUtils.lerp(isPortrait ? 5.4 : 4.35, heroDist, p);
-      const camY = THREE.MathUtils.lerp(0.22, 1.15, p);
-      const lookY = THREE.MathUtils.lerp(0.05, 0.48, p);
-
-      desiredPos.set(Math.cos(angle) * radius, camY, Math.sin(angle) * radius);
-      desiredTarget.set(0, lookY, 0);
-      targetFov = THREE.MathUtils.lerp(42, baseFov, p);
+      desiredTarget.set(0, THREE.MathUtils.lerp(3.45, 4.15, slowP), 0);
+      targetFov = THREE.MathUtils.lerp(baseFov + 2, 40, slowP);
       targetRoll = 0;
-      followLambda = 5.4;
+      followLambda = 6.8;
+    } else if (t < PHASE3_END) {
+      // 4.8–8.2s：瀑布成树 + 冰湖全倒影 + 树底星光小火车显现，镜头宏大舒展落位黄金全景
+      const p = easeInOutCubic((t - PHASE2_END) / (PHASE3_END - PHASE2_END));
+      const angle = 0.35 - p * 0.1;
+      const radius = THREE.MathUtils.lerp(isPortrait ? 7.6 : 5.8, heroDist, p);
+      const camY = THREE.MathUtils.lerp(3.85, 1.15, p);
+      const lookY = THREE.MathUtils.lerp(4.15, 0.48, p);
+
+      desiredPos.set(Math.sin(angle) * radius, camY, Math.cos(angle) * radius);
+      desiredTarget.set(0, lookY, 0);
+      targetFov = THREE.MathUtils.lerp(40, baseFov, p);
+      targetRoll = 0;
+      followLambda = 4.8;
     } else {
-      // 成型后 7.4s+：高定珠宝广告 4 机位丝滑滑轨循环巡航（每 7 秒柔和过渡切换一幕）
+      // 8.2s+：高定广告 4 机位滑轨循环巡航 + 星海穿越俯冲
       const cruiseT = t - PHASE3_END;
       const shotDuration = 7.0;
       const blendDuration = 1.65;
@@ -1931,7 +2088,6 @@ function CinematicTreeCamera({
       targetFov = cur.fov;
       targetRoll = cur.roll;
 
-      // 机位切换前 1.65 秒无缝三次方交叉混合，彻底杜绝跳切
       if (totalIdx > 0 && shotElapsed < blendDuration) {
         const prevIdx = (shotIdx + 3) % 4;
         const prev = evalLuxuryCruiseShot(
@@ -1950,24 +2106,22 @@ function CinematicTreeCamera({
         targetRoll = THREE.MathUtils.lerp(prev.roll, cur.roll, w);
       }
 
-      // 极轻微电影手持呼吸飘移（有机感、非机械死板）
       desiredPos.x += Math.sin(cruiseT * 0.65) * 0.14;
       desiredPos.y += Math.cos(cruiseT * 0.52) * 0.1;
 
-      // 星海绽放专属超光速穿越俯冲运镜：主动冲入粉金银河星海正中央！
       if (scatter > 0.005) {
         const scatterEase = scatter * scatter * (3 - 2 * scatter);
-        const nebAngle = 4.65 + cruiseT * 0.26;
+        const nebAngle = 0.25 + cruiseT * 0.26;
         const nebR = heroDist * 0.34;
         nebulaPos.set(
-          Math.cos(nebAngle) * nebR,
-          0.65 + Math.sin(cruiseT * 0.45) * 1.1,
           Math.sin(nebAngle) * nebR,
+          0.65 + Math.sin(cruiseT * 0.45) * 1.1,
+          Math.cos(nebAngle) * nebR,
         );
         nebulaTarget.set(
-          Math.cos(nebAngle + 1.4) * 1.8,
-          0.55 + Math.cos(cruiseT * 0.35) * 0.4,
           Math.sin(nebAngle + 1.4) * 1.8,
+          0.55 + Math.cos(cruiseT * 0.35) * 0.4,
+          Math.cos(nebAngle + 1.4) * 1.8,
         );
         desiredPos.lerp(nebulaPos, scatterEase);
         desiredTarget.lerp(nebulaTarget, scatterEase);
@@ -2016,14 +2170,9 @@ function CinematicTreeCamera({
       camera.lookAt(desiredTarget);
     }
 
-    // 在 lookAt 之后施加轻微电影倾斜角（Dutch Roll）
     if (Math.abs(currentRollRef.current) > 0.0005) {
       camera.rotateZ(currentRollRef.current);
     }
-
-    // 保留 nextShot 暂存变量供编译器静态使用检查
-    void nextShotPos;
-    void nextShotTarget;
   });
 
   return (
@@ -2035,14 +2184,13 @@ function CinematicTreeCamera({
       dampingFactor={0.055}
       rotateSpeed={0.75}
       minDistance={3.4}
-      maxDistance={22}
+      maxDistance={23}
       minPolarAngle={0.18}
-      maxPolarAngle={Math.PI * 0.72}
+      maxPolarAngle={Math.PI * 0.62}
       onStart={() => {
         if (useTreeTheaterStore.getState().autoCamera) {
           setAutoCamera(false);
         }
-        // 用户提前接管操控时，立刻解除开场遮幅黑边并展示底部胶囊
         if (!useTreeTheaterStore.getState().phaseReady) {
           setPhaseReady(true);
         }
@@ -2052,19 +2200,26 @@ function CinematicTreeCamera({
 }
 
 /* ------------------------------------------------------------------ */
-/* 主舞台组件（挂载于共享单 WebGL Canvas 内，不重复创建 EffectComposer）   */
+/* 主舞台组件（挂载于共享单 WebGL Canvas 内）                            */
 /* ------------------------------------------------------------------ */
 
 export default function ChristmasTreeStage3D() {
   const { gl } = useThree();
   const themeId = useTreeTheaterStore((s) => s.themeId);
+  const lightMode = useTreeTheaterStore((s) => s.lightMode);
   const scattered = useTreeTheaterStore((s) => s.scattered);
+  const charging = useTreeTheaterStore((s) => s.charging);
   const replayToken = useTreeTheaterStore((s) => s.replayToken);
   const rippleToken = useTreeTheaterStore((s) => s.rippleToken);
+  const lanternToken = useTreeTheaterStore((s) => s.lanternToken);
+  const fireworkToken = useTreeTheaterStore((s) => s.fireworkToken);
+  const starFlareToken = useTreeTheaterStore((s) => s.starFlareToken);
   const setPhaseReady = useTreeTheaterStore((s) => s.setPhaseReady);
+  const triggerStarClick = useTreeTheaterStore((s) => s.triggerStarClick);
 
   const elapsedRef = useRef(0);
   const scatterRef = useRef(0);
+  const chargeRef = useRef(0);
   const rippleHeadRef = useRef(-1);
   const phaseReadyRef = useRef(false);
   const lastReplayRef = useRef(replayToken);
@@ -2080,6 +2235,8 @@ export default function ChristmasTreeStage3D() {
       uGroundFade: { value: 0 },
       uScatter: { value: 0 },
       uRippleHead: { value: -1 },
+      uCharge: { value: 0 },
+      uLightMode: { value: 0 },
       uColDeep: { value: new THREE.Color(t.foliageDeep) },
       uColMid: { value: new THREE.Color(t.foliageMid) },
       uColLight: { value: new THREE.Color(t.foliageLight) },
@@ -2140,6 +2297,9 @@ export default function ChristmasTreeStage3D() {
     const targetScatter = scattered ? 1 : 0;
     scatterRef.current = THREE.MathUtils.damp(scatterRef.current, targetScatter, 3.2, safeDt);
 
+    const targetCharge = charging ? 1 : 0;
+    chargeRef.current = THREE.MathUtils.damp(chargeRef.current, targetCharge, 5.2, safeDt);
+
     if (rippleHeadRef.current >= 0) {
       rippleHeadRef.current += safeDt / 1.1;
       if (rippleHeadRef.current > 1.25) {
@@ -2153,10 +2313,12 @@ export default function ChristmasTreeStage3D() {
     uniforms.uCascade.value = clamp01((t - PHASE2_END) / (PHASE3_END - PHASE2_END));
     uniforms.uGroundFade.value =
       t < PHASE1_END
-        ? easeOutCubic(t / 0.9) * 0.42
-        : 0.42 + 0.58 * easeOutCubic((t - PHASE2_END) / 1.8);
+        ? easeOutCubic(t / 1.2) * 0.45
+        : 0.45 + 0.55 * easeOutCubic((t - PHASE2_END) / 1.8);
     uniforms.uScatter.value = scatterRef.current;
     uniforms.uRippleHead.value = rippleHeadRef.current;
+    uniforms.uCharge.value = chargeRef.current;
+    uniforms.uLightMode.value = LIGHT_MODE_ORDER.indexOf(lightMode);
 
     (uniforms.uColDeep.value as THREE.Color).lerp(SCRATCH_COLOR.set(theme.foliageDeep), 0.14);
     (uniforms.uColMid.value as THREE.Color).lerp(SCRATCH_COLOR.set(theme.foliageMid), 0.14);
@@ -2176,13 +2338,33 @@ export default function ChristmasTreeStage3D() {
       <directionalLight position={[-8, 6, -6]} intensity={0.65} color="#FFE4A8" />
       <pointLight position={[-6, 2, -6]} intensity={2.4} color={theme.foliageMid} distance={22} />
 
+      {/* 梦幻极光雪山冰湖圣境背景 + 星光小火车 + 许愿孔明灯 + 流星雨 */}
+      <TreeBackdropWorld
+        elapsedRef={elapsedRef}
+        themeId={themeId}
+        scatterRef={scatterRef}
+        rippleToken={rippleToken}
+        lanternToken={lanternToken}
+        fireworkToken={fireworkToken}
+      />
+
       <TreeAtmosphereBackdrop themeId={themeId} />
-      <SpiralCometBeam elapsedRef={elapsedRef} themeId={themeId} />
+      <SingleSpiralRibbon elapsedRef={elapsedRef} themeId={themeId} />
       <points geometry={particleGeo} material={particleMat} frustumCulled={false} />
       <PearlGarlands elapsedRef={elapsedRef} themeId={themeId} scatterRef={scatterRef} />
       <HauteOrnaments elapsedRef={elapsedRef} themeId={themeId} scatterRef={scatterRef} />
       <BaseCrystalGifts elapsedRef={elapsedRef} themeId={themeId} scatterRef={scatterRef} />
-      <ApexStarBurst elapsedRef={elapsedRef} themeId={themeId} scatterRef={scatterRef} />
+      <ApexStarBurst
+        elapsedRef={elapsedRef}
+        themeId={themeId}
+        scatterRef={scatterRef}
+        fireworkToken={fireworkToken}
+        starFlareToken={starFlareToken}
+        onStarClick={() => {
+          triggerStarClick();
+          playStarSparkleChime(false);
+        }}
+      />
       <CinematicTreeCamera elapsedRef={elapsedRef} scatterRef={scatterRef} />
     </group>
   );
