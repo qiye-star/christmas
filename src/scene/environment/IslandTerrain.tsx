@@ -21,6 +21,7 @@ import { createSeabedTerrainGeometry, terrainHeightAt, WATER_LEVEL } from './sea
 import { sampleOceanWaveAt } from './oceanWaves';
 import { createClayPineGeometries } from '../geometry/pineGeometry';
 import { createRoundedSlabGeometry } from '../geometry/roundedSlabGeometry';
+import SnowAccumulation from './SnowAccumulation';
 
 /* ------------------------------------------------------------------ */
 /* 雪松林与路灯布点                                                     */
@@ -2424,14 +2425,20 @@ export default function IslandTerrain() {
   return (
     <group>
       <mesh geometry={terrainGeometry} castShadow receiveShadow>
-        <meshStandardMaterial
+        <meshPhysicalMaterial
           vertexColors
-          roughness={0.9}
+          roughness={0.78}
           metalness={0.02}
-          envMapIntensity={0.5}
+          sheen={0.35}
+          sheenRoughness={0.7}
+          sheenColor="#D8F0FF"
+          clearcoat={0.14}
+          clearcoatRoughness={0.42}
+          envMapIntensity={0.62}
         />
       </mesh>
 
+      <SnowAccumulation />
       <InstancedPines />
 
       <TerrainDetails />

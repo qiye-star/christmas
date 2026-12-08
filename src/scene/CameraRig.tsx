@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import type { LandmarkId } from './navigation/pathGraph';
 import type { CameraLayerPreset } from '../state/useIslandStore';
 import { useIslandStore } from '../state/useIslandStore';
+import { hubRuntime } from './hubRuntime';
 
 export interface CameraPreset {
   cameraPos: [number, number, number];
@@ -81,9 +82,21 @@ const savedHubCamera = {
   target: new THREE.Vector3(),
 };
 
-export default function CameraRig() {
+export default function CameraRig({ paused = false }: { paused?: boolean }) {
   const { camera, size, gl } = useThree();
   const controlsRef = useRef<ElementRef<typeof OrbitControls>>(null);
+  const prevPausedRef = useRef(paused);
+  const diveCameraPos = useMemo(() => new THREE.Vector3(2.2, 3.85, 2.4), []);
+  const diveTargetPos = useMemo(() => new THREE.Vector3(0.1, 3.65, -1.2), []);
+  const returnStartPos = useMemo(() => new THREE.Vector3(3.6, 4.3, 4.2), []);
+  const returnStartTarget = useMemo(() => new THREE.Vector3(0.1, 3.2, -1.2), []);
+  const pullbackRef = useRef<{ active: boolean; elapsed: number; duration: number }>({
+    active: false,
+    elapsed: 0,
+    duration: 0.95,
+  });
+  const pullbackEndPos = useMemo(() => new THREE.Vector3(), []);
+  const pullbackEndTarget = useMemo(() => new THREE.Vector3(), []);
 
   const introDone = useIslandStore((state) => state.introDone);
   const focusedLandmark = useIslandStore((state) => state.focusedLandmark);
@@ -176,6 +189,9 @@ export default function CameraRig() {
   }, [camera]);
 
   useEffect(() => {
+    if (paused) {
+      return;
+    }
     if (camera instanceof THREE.PerspectiveCamera) {
       const desiredFov = isPortrait ? 56 : 46;
       if (Math.abs(camera.fov - desiredFov) > 0.01) {
@@ -183,7 +199,56 @@ export default function CameraRig() {
         camera.updateProjectionMatrix();
       }
     }
-  }, [camera, isPortrait]);
+  }, [camera, isPortrait, paused]);
+
+  /* 主岛 <-> 全屏剧场 0ms 零卡顿无缝切换 + 返回丝滑拉远回撤运镜 */
+  useEffect(() => {
+    const wasPaused = prevPausedRef.current;
+    prevPausedRef.current = paused;
+
+    if (!wasPaused && paused) {
+      // 离开主岛进入剧场：保存当前理想全景机位
+      const overview = CAMERA_LAYER_PRESETS.overview;
+      const target = new THREE.Vector3(...overview.targetPos);
+      const offset = new THREE.Vector3(...overview.cameraPos)
+        .sub(target)
+        .multiplyScalar(portraitBoost);
+      savedHubCamera.target.copy(target);
+      savedHubCamera.pos.copy(target).add(offset);
+      savedHubCamera.valid = true;
+      transitioning.current = false;
+      pullbackRef.current.active = false;
+      if (controlsRef.current) {
+        controlsRef.current.enabled = false;
+      }
+    } else if (wasPaused && !paused) {
+      // 返回主岛：从圣诞树近景优雅回撤至全景，零跳跃零卡顿
+      if (camera instanceof THREE.PerspectiveCamera) {
+        camera.fov = isPortrait ? 56 : 46;
+        camera.updateProjectionMatrix();
+      }
+      pullbackEndPos.copy(savedHubCamera.valid ? savedHubCamera.pos : desiredCamera.current);
+      pullbackEndTarget.copy(savedHubCamera.valid ? savedHubCamera.target : desiredTarget.current);
+      camera.position.copy(returnStartPos);
+      camera.lookAt(returnStartTarget);
+      if (controlsRef.current) {
+        controlsRef.current.target.copy(returnStartTarget);
+        controlsRef.current.enabled = false;
+        controlsRef.current.update();
+      }
+      transitioning.current = false;
+      pullbackRef.current = { active: true, elapsed: 0, duration: 0.95 };
+    }
+  }, [
+    paused,
+    camera,
+    isPortrait,
+    portraitBoost,
+    pullbackEndPos,
+    pullbackEndTarget,
+    returnStartPos,
+    returnStartTarget,
+  ]);
 
   /* 用户外部交互（点击地标/按钮）时立即取消开场运镜 */
   useEffect(() => {
@@ -253,8 +318,17 @@ export default function CameraRig() {
   useEffect(() => {
     const domElement = gl.domElement;
     const handlePointerOrWheel = () => {
+      if (paused) {
+        return;
+      }
       if (introActiveRef.current) {
         cancelIntro();
+      }
+      if (pullbackRef.current.active) {
+        pullbackRef.current.active = false;
+        if (controlsRef.current) {
+          controlsRef.current.enabled = true;
+        }
       }
     };
     domElement.addEventListener('pointerdown', handlePointerOrWheel, {
@@ -299,12 +373,42 @@ export default function CameraRig() {
   }, [cancelIntro]);
 
   useFrame((_, delta) => {
+    if (paused) {
+      return;
+    }
     const controls = controlsRef.current;
     if (!controls) {
       return;
     }
 
     const safeDelta = Math.min(delta, 0.08);
+
+    // 进树前柔和俯冲推近粉金圣诞树树冠
+    if (hubRuntime.enteringTreeDive) {
+      controls.enabled = false;
+      const diveAlpha = 1 - Math.exp(-6.5 * safeDelta);
+      camera.position.lerp(diveCameraPos, diveAlpha);
+      controls.target.lerp(diveTargetPos, diveAlpha);
+      camera.lookAt(controls.target);
+      return;
+    }
+
+    // 从全屏圣诞树返回主岛：0.95s 电影级丝滑拉远回撤至全景
+    if (pullbackRef.current.active) {
+      controls.enabled = false;
+      pullbackRef.current.elapsed += safeDelta;
+      const p = Math.min(1, pullbackRef.current.elapsed / pullbackRef.current.duration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      camera.position.lerpVectors(returnStartPos, pullbackEndPos, eased);
+      controls.target.lerpVectors(returnStartTarget, pullbackEndTarget, eased);
+      camera.lookAt(controls.target);
+      if (p >= 1) {
+        pullbackRef.current.active = false;
+        controls.enabled = true;
+        controls.update();
+      }
+      return;
+    }
 
     if (introActiveRef.current) {
       if (useIslandStore.getState().introDone) {
@@ -401,7 +505,8 @@ export default function CameraRig() {
   return (
     <OrbitControls
       ref={controlsRef}
-      makeDefault
+      makeDefault={!paused}
+      enabled={!paused}
       enablePan={false}
       minPolarAngle={MIN_POLAR}
       maxPolarAngle={MAX_POLAR}

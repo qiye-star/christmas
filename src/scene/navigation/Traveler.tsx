@@ -16,10 +16,11 @@ import ModelSlot from '../components/ModelSlot';
 import { PATH_NODES } from './pathGraph';
 import type { Waypoint } from './pathGraph';
 import { travelerRuntimePosition, useIslandStore } from '../../state/useIslandStore';
+import { hubRuntime } from '../hubRuntime';
 import { triggerSeaRipple } from '../environment/seaRipple';
 
-const FOOTPRINT_COUNT = 30;
-const FOOTPRINT_LIFE = 2.5;
+const FOOTPRINT_COUNT = 36;
+const FOOTPRINT_LIFE = 4.6;
 const WALK_SPEED = 2.35;
 const WALK_PHASE_SPEED = 8.4;
 const IDLE_THRESHOLD_SEC = 3.0;
@@ -245,6 +246,9 @@ export default function Traveler() {
   };
 
   useFrame((state, delta) => {
+    if (hubRuntime.paused) {
+      return;
+    }
     const group = groupRef.current;
     if (!group) {
       return;

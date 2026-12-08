@@ -11,10 +11,11 @@ import { useEffect, useMemo } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useIslandStore } from '../../state/useIslandStore';
+import { hubRuntime } from '../hubRuntime';
 import { createDampedPalette, dampPalette } from './palette';
 
 const COOL_SNOW = new THREE.Color('#F4FAFF');
-const SNOW_COUNT = 960;
+const SNOW_COUNT = 340;
 const ATLAS_SIZE = 512;
 const CELL_SIZE = ATLAS_SIZE / 2;
 
@@ -347,8 +348,8 @@ const SNOW_FRAGMENT = /* glsl */ `
     vec3 glintTint = mix(vec3(0.95, 0.99, 1.0), vec3(1.0, 0.91, 0.62), goldMix);
     vec3 color = mix(baseColor, glintTint, clamp(vGlint * 0.78 + crystalCore * 0.14, 0.0, 1.0));
 
-    float alpha = shapeAlpha * (0.48 + 0.34 * vGlow + 0.36 * vGlint);
-    gl_FragColor = vec4(color * (1.0 + vGlint * 0.35), clamp(alpha, 0.0, 0.96));
+    float alpha = shapeAlpha * (0.36 + 0.28 * vGlow + 0.34 * vGlint);
+    gl_FragColor = vec4(color * (1.0 + vGlint * 0.35), clamp(alpha, 0.0, 0.86));
     #include <colorspace_fragment>
   }
 `;
@@ -382,10 +383,10 @@ export default function SnowParticles() {
       positions[index * 3 + 1] = random() * 26;
       positions[index * 3 + 2] = (random() - 0.5) * 44;
       phases[index] = random() * Math.PI * 2;
-      // 景深尺寸分布：多数精致小晶，部分近景较大散景冰花
-      const bigBokeh = random() > 0.84 ? 1.45 : 1.0;
-      sizes[index] = (2.4 + random() * 4.2) * bigBokeh;
-      speeds[index] = 0.48 + random() * 0.92;
+      // 稀疏精致景深层次：大部分细小轻雪，仅少数清透六角冰晶掠过前景
+      const bigBokeh = random() > 0.88 ? 1.32 : 0.86;
+      sizes[index] = (2.0 + random() * 3.2) * bigBokeh;
+      speeds[index] = 0.42 + random() * 0.72;
       gold[index] = random() > 0.72 ? 1 : 0;
       tiles[index] = Math.floor(random() * 4);
       const dir = random() > 0.5 ? 1 : -1;
@@ -439,7 +440,15 @@ export default function SnowParticles() {
   }, [geometry, material, atlasTexture]);
 
   useFrame((state, delta) => {
-    const mix = dampPalette(palette, atmosphereMode, Math.min(delta, 0.08), 1.5);
+    if (hubRuntime.paused) {
+      return;
+    }
+    const safeDelta = Math.min(delta, 0.08);
+    // 随着雪花飘落，全岛积雪缓缓累积（约 36 秒从薄雪渐厚并长出木屋旁小雪人）
+    if (hubRuntime.snowDepth < 1) {
+      hubRuntime.snowDepth = Math.min(1, hubRuntime.snowDepth + safeDelta * 0.024);
+    }
+    const mix = dampPalette(palette, atmosphereMode, safeDelta, 1.5);
     uniforms.uTime.value = state.clock.elapsedTime;
     uniforms.uMix.value = mix;
     (uniforms.uCoolColor.value as THREE.Color).copy(palette.skyTop).lerp(COOL_SNOW, 0.74);

@@ -44,6 +44,7 @@ import {
   terrainHeightAt,
 } from './seabedField';
 import { OCEAN_WAVE_GLSL, sampleOceanWaveAt } from './oceanWaves';
+import { hubRuntime } from '../hubRuntime';
 import UnderwaterLife from './UnderwaterLife';
 
 const SEA_GRID = 160;
@@ -452,6 +453,9 @@ function ShoreSplashes({
   };
 
   useFrame((state, delta) => {
+    if (hubRuntime.paused) {
+      return;
+    }
     const mesh = meshRef.current;
     if (!mesh) {
       return;
@@ -629,6 +633,9 @@ function UnderwaterGodRays({ color }: { color: THREE.Color }) {
   }, [geometry, material]);
 
   useFrame((state) => {
+    if (hubRuntime.paused) {
+      return;
+    }
     const elapsed = state.clock.elapsedTime;
     uniforms.uTime.value = elapsed;
     (uniforms.uColor.value as THREE.Color).copy(color);
@@ -1457,6 +1464,9 @@ export default function JellySea() {
   ]);
 
   useFrame((state, delta) => {
+    if (hubRuntime.paused) {
+      return;
+    }
     const elapsed = state.clock.elapsedTime;
     const safeDelta = Math.min(delta, 0.08);
     const mix = dampPalette(palette, atmosphereMode, safeDelta, 1.55);

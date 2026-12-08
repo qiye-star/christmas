@@ -24,7 +24,9 @@ import CrystalBridge from './landmarks/CrystalBridge';
 import HiddenBottle from './landmarks/HiddenBottle';
 import Traveler from './navigation/Traveler';
 import CameraRig, { INTRO_START_CAMERA_POS, OVERVIEW_PRESET } from './CameraRig';
+import { hubRuntime } from './hubRuntime';
 import ChristmasTreeStage3D from '../scenes/ChristmasTreeStage3D';
+import { TREE_THEMES, useTreeTheaterStore } from '../scenes/treeTheaterStore';
 
 let cachedWebGLSupport: boolean | null = null;
 
@@ -175,6 +177,9 @@ function SceneLights() {
   const weatherBoostRef = useRef(0);
 
   useFrame((_, delta) => {
+    if (hubRuntime.paused) {
+      return;
+    }
     const safeDelta = Math.min(delta, 0.08);
     dampPalette(palette, atmosphereMode, safeDelta, 1.5);
     weatherBoostRef.current = THREE.MathUtils.damp(
@@ -214,8 +219,8 @@ function SceneLights() {
       <directionalLight
         ref={keyRef}
         position={[13, 19, 11]}
-        color="#CFE2FF"
-        intensity={1.05}
+        color="#D8EAFF"
+        intensity={1.12}
         castShadow
         shadow-mapSize-width={2048}
         shadow-mapSize-height={2048}
@@ -225,10 +230,12 @@ function SceneLights() {
         shadow-camera-bottom={-16}
         shadow-camera-near={1}
         shadow-camera-far={64}
-        shadow-bias={-0.0005}
-        shadow-normalBias={0.025}
+        shadow-bias={-0.0004}
+        shadow-normalBias={0.022}
       />
-      <directionalLight ref={backRef} position={[-2, 11, -20]} color="#FFD875" intensity={0.3} />
+      <directionalLight ref={backRef} position={[-4, 12, -20]} color="#FFD875" intensity={0.38} />
+      {/* 极光青蓝侧逆光：拉出积雪与盲盒手办的立体边缘轮廓光 */}
+      <directionalLight position={[-18, 9, 10]} color="#78F7E4" intensity={0.28} />
     </>
   );
 }
@@ -498,6 +505,11 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
 
   const isTreeTheater = activeScene === 'tree';
   const canvasDormant = activeScene !== null && !isTreeTheater;
+  const treeThemeId = useTreeTheaterStore((s) => s.themeId);
+  const treeBg = TREE_THEMES[treeThemeId].bgColor;
+
+  // 立即同步休眠标记：主岛常驻显存、隐藏不绘制且跳过 useFrame，返回果冻星岛 <1ms 零卡顿！
+  hubRuntime.paused = isTreeTheater;
 
   return (
     <CanvasErrorBoundary onError={handleFatal}>
@@ -508,43 +520,53 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: initialCameraPos, fov: 46, near: 0.1, far: 200 }}
         onCreated={({ gl }) => {
-          gl.toneMappingExposure = 0.95;
+          gl.toneMappingExposure = 0.96;
           gl.shadowMap.type = THREE.PCFSoftShadowMap;
         }}
         className={`h-full w-full ${canvasDormant ? 'pointer-events-none' : ''}`}
       >
+        <color attach="background" args={[isTreeTheater ? treeBg : '#060814']} />
         {isTreeTheater ? (
-          <ChristmasTreeStage3D />
+          <fogExp2 attach="fog" args={[treeBg, 0.017]} />
         ) : (
-          <>
-            <color attach="background" args={['#060814']} />
-            <fog attach="fog" args={['#0A1026', 52, 104]} />
-
-            <ProceduralEnvironment />
-            <SceneLights />
-            <AuroraSky />
-            <WeatherEffects />
-            <JellySea />
-            <IslandTerrain />
-            <IceSoilWall />
-            <UndersideCavern />
-            <CrystalBridge />
-            <HiddenBottle />
-            <Traveler />
-            <SnowParticles />
-            <CameraRig />
-
-            <EffectComposer multisampling={0}>
-              <Bloom
-                luminanceThreshold={0.88}
-                luminanceSmoothing={0.28}
-                intensity={0.46}
-                mipmapBlur
-              />
-              <Vignette eskil={false} offset={0.22} darkness={0.72} />
-            </EffectComposer>
-          </>
+          <fog attach="fog" args={['#0A1026', 52, 104]} />
         )}
+
+        <ProceduralEnvironment />
+
+        {/* 主岛常驻群组：切入圣诞树剧场时仅隐藏与暂停，绝不卸载几何体与重编译 Shader */}
+        <group visible={!isTreeTheater}>
+          <SceneLights />
+          <AuroraSky />
+          <WeatherEffects />
+          <JellySea />
+          <IslandTerrain />
+          <IceSoilWall />
+          <UndersideCavern />
+          <CrystalBridge />
+          <HiddenBottle />
+          <Traveler />
+          <SnowParticles />
+        </group>
+
+        <CameraRig paused={isTreeTheater} />
+
+        {isTreeTheater ? <ChristmasTreeStage3D /> : null}
+
+        <EffectComposer multisampling={0}>
+          <Bloom
+            luminanceThreshold={isTreeTheater ? 0.38 : 0.86}
+            luminanceSmoothing={0.3}
+            intensity={isTreeTheater ? 1.04 : 0.48}
+            radius={isTreeTheater ? 0.6 : 0.52}
+            mipmapBlur
+          />
+          <Vignette
+            eskil={false}
+            offset={0.22}
+            darkness={isTreeTheater ? 0.6 : 0.68}
+          />
+        </EffectComposer>
 
         <WebGLContextGuard onContextLost={handleFatal} />
       </Canvas>
