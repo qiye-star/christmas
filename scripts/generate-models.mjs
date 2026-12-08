@@ -360,6 +360,7 @@ async function generateOneModel({ id, prompt, mode, credentials, force }) {
 
 async function main() {
   loadEnvFile(path.join(ROOT_DIR, '.env.local'));
+  loadEnvFile(path.join(ROOT_DIR, '.env'));
 
   let options;
   try {
