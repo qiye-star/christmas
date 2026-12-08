@@ -21,6 +21,8 @@ describe('§3 运行时寻路状态', () => {
     expect(state.isWalking).toBe(false);
     expect(state.bridgeRotated).toBe(false);
     expect(state.atmosphereMode).toBe('christmas');
+    expect(state.cameraLayer).toBe('overview');
+    expect(state.cameraLayerSignal).toBe(0);
     expect(state.focusedLandmark).toBeNull();
     expect(state.activeModal).toBeNull();
     expect(state.overviewSignal).toBe(0);
@@ -104,6 +106,32 @@ describe('§3 运行时寻路状态', () => {
     expect(state.targetNodeId).toBe('tree');
     expect(state.walkWaypoints).toBe(originalPath);
     expect(state.navigationNotice).toContain('还在雪路上');
+  });
+
+  it('三层视角切换写入 cameraLayer、递增信号并收起地标特写', () => {
+    const initial = useIslandStore.getState();
+    expect(initial.cameraLayer).toBe('overview');
+    expect(initial.cameraLayerSignal).toBe(0);
+
+    initial.setCameraLayer('underwater');
+    let state = useIslandStore.getState();
+    expect(state.cameraLayer).toBe('underwater');
+    expect(state.cameraLayerSignal).toBe(1);
+
+    state.openLandmarkModal('tree');
+    expect(useIslandStore.getState().focusedLandmark).toBe('tree');
+
+    state.setCameraLayer('underside');
+    state = useIslandStore.getState();
+    expect(state.cameraLayer).toBe('underside');
+    expect(state.cameraLayerSignal).toBe(2);
+    expect(state.focusedLandmark).toBeNull();
+    expect(state.activeModal).toBeNull();
+
+    state.returnToOverview();
+    state = useIslandStore.getState();
+    expect(state.cameraLayer).toBe('overview');
+    expect(state.cameraLayerSignal).toBe(3);
   });
 
   it('「回到全景」清空聚焦并递增相机信号，运行时状态不写入持久化键', () => {

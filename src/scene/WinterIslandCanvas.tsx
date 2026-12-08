@@ -18,6 +18,8 @@ import JellySea from './environment/JellySea';
 import AuroraSky from './environment/AuroraSky';
 import SnowParticles from './environment/SnowParticles';
 import IslandTerrain from './environment/IslandTerrain';
+import IceSoilWall from './environment/IceSoilWall';
+import UndersideCavern from './environment/UndersideCavern';
 import CrystalBridge from './landmarks/CrystalBridge';
 import Traveler from './navigation/Traveler';
 import CameraRig, { OVERVIEW_PRESET } from './CameraRig';
@@ -94,6 +96,72 @@ function WebGLContextGuard({ onContextLost }: { onContextLost: () => void }) {
 const AMBIENT_TINT = new THREE.Color('#A9BEE6');
 const HEMISPHERE_TINT = new THREE.Color('#C6DCFF');
 
+/**
+ * 程序化 PMREM 环境反射贴图（spec §2.2 / §2.3）。
+ * 用一张 128 × 64 的夜空 + 极光渐变 Canvas 生成 `scene.environment`，
+ * 让果冻海、积雪、水晶与玻璃挂件获得真实的釉面高光与反射。
+ */
+function ProceduralEnvironment() {
+  const gl = useThree((state) => state.gl);
+  const scene = useThree((state) => state.scene);
+
+  useEffect(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 64;
+    const context = canvas.getContext('2d');
+    if (!context) {
+      return;
+    }
+
+    const sky = context.createLinearGradient(0, 0, 0, 64);
+    sky.addColorStop(0, '#0B1230');
+    sky.addColorStop(0.42, '#1B2754');
+    sky.addColorStop(0.66, '#2F5F72');
+    sky.addColorStop(1, '#0A1420');
+    context.fillStyle = sky;
+    context.fillRect(0, 0, 128, 64);
+
+    const auroraA = context.createRadialGradient(34, 24, 2, 34, 24, 34);
+    auroraA.addColorStop(0, 'rgba(120,255,208,0.55)');
+    auroraA.addColorStop(1, 'rgba(120,255,208,0)');
+    context.fillStyle = auroraA;
+    context.fillRect(0, 0, 128, 64);
+
+    const auroraB = context.createRadialGradient(94, 18, 2, 94, 18, 30);
+    auroraB.addColorStop(0, 'rgba(190,150,255,0.42)');
+    auroraB.addColorStop(1, 'rgba(190,150,255,0)');
+    context.fillStyle = auroraB;
+    context.fillRect(0, 0, 128, 64);
+
+    const warm = context.createRadialGradient(64, 52, 2, 64, 52, 26);
+    warm.addColorStop(0, 'rgba(255,216,140,0.32)');
+    warm.addColorStop(1, 'rgba(255,216,140,0)');
+    context.fillStyle = warm;
+    context.fillRect(0, 0, 128, 64);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.mapping = THREE.EquirectangularReflectionMapping;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+
+    const generator = new THREE.PMREMGenerator(gl);
+    const target = generator.fromEquirectangular(texture);
+    scene.environment = target.texture;
+    scene.environmentIntensity = 0.72;
+
+    texture.dispose();
+    generator.dispose();
+
+    return () => {
+      scene.environment = null;
+      target.dispose();
+    };
+  }, [gl, scene]);
+
+  return null;
+}
+
 function SceneLights() {
   const atmosphereMode = useIslandStore((state) => state.atmosphereMode);
   const palette = useMemo(createDampedPalette, []);
@@ -114,7 +182,7 @@ function SceneLights() {
       hemisphereRef.current.intensity = 0.34;
     }
     if (keyRef.current) {
-      keyRef.current.intensity = 0.78;
+      keyRef.current.intensity = 1.05;
     }
     if (backRef.current) {
       backRef.current.color.copy(palette.warmAccent);
@@ -130,7 +198,23 @@ function SceneLights() {
         args={['#9DB9FF', '#1A2542', 0.34]}
         position={[0, 30, 0]}
       />
-      <directionalLight ref={keyRef} position={[13, 19, 11]} color="#CFE2FF" intensity={0.78} />
+      <directionalLight
+        ref={keyRef}
+        position={[13, 19, 11]}
+        color="#CFE2FF"
+        intensity={1.05}
+        castShadow
+        shadow-mapSize-width={2048}
+        shadow-mapSize-height={2048}
+        shadow-camera-left={-16}
+        shadow-camera-right={16}
+        shadow-camera-top={16}
+        shadow-camera-bottom={-16}
+        shadow-camera-near={1}
+        shadow-camera-far={64}
+        shadow-bias={-0.0005}
+        shadow-normalBias={0.025}
+      />
       <directionalLight ref={backRef} position={[-2, 11, -20]} color="#FFD875" intensity={0.3} />
     </>
   );
@@ -245,20 +329,25 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
     <CanvasErrorBoundary onError={handleFatal}>
       <Canvas
         dpr={[1, 2]}
+        shadows="soft"
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: OVERVIEW_PRESET.cameraPos, fov: 46, near: 0.1, far: 200 }}
         onCreated={({ gl }) => {
-          gl.toneMappingExposure = 0.92;
+          gl.toneMappingExposure = 0.95;
+          gl.shadowMap.type = THREE.PCFSoftShadowMap;
         }}
         className="h-full w-full"
       >
         <color attach="background" args={['#060814']} />
-        <fog attach="fog" args={['#0A1026', 48, 96]} />
+        <fog attach="fog" args={['#0A1026', 52, 104]} />
 
+        <ProceduralEnvironment />
         <SceneLights />
         <AuroraSky />
         <JellySea />
         <IslandTerrain />
+        <IceSoilWall />
+        <UndersideCavern />
         <CrystalBridge />
         <Traveler />
         <SnowParticles />
@@ -268,7 +357,7 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
 
         <EffectComposer multisampling={0}>
           <Bloom
-            luminanceThreshold={0.85}
+            luminanceThreshold={0.88}
             luminanceSmoothing={0.28}
             intensity={0.46}
             mipmapBlur

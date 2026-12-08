@@ -66,6 +66,9 @@ export interface PersistedIslandState {
 /** §2.1 双模式氛围。 */
 export type AtmosphereMode = 'christmas' | 'newyear';
 
+/** §3.3 三层视角快捷切换：全景 / 透视海底 / 晶洞底座。 */
+export type CameraLayerPreset = 'overview' | 'underwater' | 'underside';
+
 /** 运行时非持久化寻路状态；四个 localStorage 键完全不受影响。 */
 export interface IslandRuntimeState {
   currentNodeId: NodeId;
@@ -75,6 +78,9 @@ export interface IslandRuntimeState {
   isWalking: boolean;
   bridgeRotated: boolean;
   atmosphereMode: AtmosphereMode;
+  cameraLayer: CameraLayerPreset;
+  /** 三层视角切换信号计数：CameraRig 监听变化后平滑切换机位。 */
+  cameraLayerSignal: number;
   focusedLandmark: LandmarkId | null;
   activeModal: LandmarkId | null;
   navigationNotice: string | null;
@@ -119,6 +125,7 @@ export interface IslandState extends PersistedIslandState, IslandRuntimeState {
   toggleBridgeRotated: () => void;
   setAtmosphereMode: (mode: AtmosphereMode) => void;
   toggleAtmosphereMode: () => void;
+  setCameraLayer: (layer: CameraLayerPreset) => void;
   requestJourney: (landmark: LandmarkId) => void;
   completeWalk: () => void;
   setFocusedLandmark: (landmark: LandmarkId | null) => void;
@@ -296,6 +303,8 @@ const initialRuntime: IslandRuntimeState = {
   isWalking: false,
   bridgeRotated: false,
   atmosphereMode: 'christmas',
+  cameraLayer: 'overview',
+  cameraLayerSignal: 0,
   focusedLandmark: null,
   activeModal: null,
   navigationNotice: null,
@@ -381,6 +390,19 @@ export const useIslandStore = create<IslandState>((set, get) => ({
 
   toggleAtmosphereMode: () => {
     set({ atmosphereMode: get().atmosphereMode === 'christmas' ? 'newyear' : 'christmas' });
+  },
+
+  /**
+   * 切换全景 / 透视海底 / 晶洞底座三层视角。
+   * 主动切入新视角时收起地标特写与弹窗，把镜头控制权交还 CameraRig。
+   */
+  setCameraLayer: (layer) => {
+    set((state) => ({
+      cameraLayer: layer,
+      cameraLayerSignal: state.cameraLayerSignal + 1,
+      focusedLandmark: null,
+      activeModal: null,
+    }));
   },
 
   /**
@@ -479,6 +501,8 @@ export const useIslandStore = create<IslandState>((set, get) => ({
 
   returnToOverview: () => {
     set((state) => ({
+      cameraLayer: 'overview',
+      cameraLayerSignal: state.cameraLayerSignal + 1,
       focusedLandmark: null,
       activeModal: null,
       overviewSignal: state.overviewSignal + 1,

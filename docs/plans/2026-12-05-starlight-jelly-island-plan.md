@@ -10,11 +10,11 @@
   验收：运行 `npm test` 验证 `giftConfig` 结构完整、密信暗号/跨年解锁规则、愿望与兑换券 `localStorage` 读写及错误码契约全部通过。
 - [x] T-03 实现三层群岛路径图 BFS 寻路与阻断算法 · [2026-12-05-starlight-jelly-island-design.md §3](../specs/2026-12-05-starlight-jelly-island-design.md#3-路径图寻路与运镜契约) · 2h
   验收：运行 `npm test` 验证 9 节点连通性、阶梯插值轨迹生成，以及 `bridgeRotated=false` 时访问 `observatory` 正确返回 `blockedByBridge: true`。
-- [ ] T-04 复刻果冻海立体水盒、海底焦散与双模式极光天空 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
+- [x] T-04 复刻果冻海立体水盒、海底焦散与双模式极光天空 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
   验收：浏览器预览可见真透明水深渐变的圆角方形果冻水盒、立体水柱侧壁、玻璃亮边、海底动态焦散、游动光鱼与圣诞/跨年色彩切换，无 Shader 编译错误。
-- [ ] T-05 构建三层立体群岛、精雕建筑松树与底部悬浮晶洞 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 4h
+- [x] T-05 构建三层立体群岛、精雕建筑松树与底部悬浮晶洞 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 4h
   验收：具备“地表雪岛—海中生态—底部晶洞与冰岩分层切面”三层完整结构；开启 PMREM 环境反射与软阴影，松树与木屋/石阶具备多层细节且无粗糙棱角；`tsc` 与 `build` 通过。
-- [ ] T-06 优化小旅人寻路与多层自由运镜及视角快捷切换 · [2026-12-05-starlight-jelly-island-design.md §3](../specs/2026-12-05-starlight-jelly-island-design.md#3-路径图寻路与运镜契约) · 2h
+- [x] T-06 优化小旅人寻路与多层自由运镜及视角快捷切换 · [2026-12-05-starlight-jelly-island-design.md §3](../specs/2026-12-05-starlight-jelly-island-design.md#3-路径图寻路与运镜契约) · 2h
   验收：手机端可顺畅拖拽至侧面透视海底或下探底部晶洞；顶部提供全景/海底/晶洞视角层快捷切换；点击地标小人沿台阶走位并触发特写运镜。
 
 ## 第二阶段：7 大地标、交互彩蛋与验收交付

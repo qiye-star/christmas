@@ -1,18 +1,20 @@
 /**
- * 两段式运镜（spec §3.3）。
+ * 多层自由运镜（spec §3.3）。
  *
- * - 全景：OrbitControls 禁平移，minPolarAngle 0.38 / maxPolarAngle 1.25、
- *   minDistance 10 / maxDistance 32，默认机位 [15.5, 13, 16.5] → [0, 1.6, 0]；
- * - 地标聚焦：7 套预设特写机位，帧率无关指数阻尼平滑过渡；
- * - 用户主动拖拽或点击「回到全景」时平滑交还控制权。
+ * - 全景：OrbitControls 禁平移，俯仰放宽到 0.28..1.92、距离 8..46，
+ *   触屏阻尼 0.055 / 旋转速度 0.72；
+ * - 三层视角：overview / underwater / underside 预设机位；
+ * - 7 大地标特写：帧率无关指数阻尼平滑过渡，用户拖拽时交还控制权；
+ * - 竖屏自动按距离放缩，保证 26 × 26 果冻方盒完整居中。
  */
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { ElementRef } from 'react';
 import * as THREE from 'three';
 import type { LandmarkId } from './navigation/pathGraph';
+import type { CameraLayerPreset } from '../state/useIslandStore';
 import { useIslandStore } from '../state/useIslandStore';
 
 export interface CameraPreset {
@@ -20,10 +22,13 @@ export interface CameraPreset {
   targetPos: [number, number, number];
 }
 
-export const OVERVIEW_PRESET: CameraPreset = {
-  cameraPos: [15.5, 13.0, 16.5],
-  targetPos: [0, 1.6, 0],
+export const CAMERA_LAYER_PRESETS: Record<CameraLayerPreset, CameraPreset> = {
+  overview: { cameraPos: [17.5, 13.5, 18.5], targetPos: [0, 1.2, -0.8] },
+  underwater: { cameraPos: [15.8, 1.15, 13.8], targetPos: [2.0, -1.6, 0.5] },
+  underside: { cameraPos: [16.5, -5.8, 16.5], targetPos: [0, -5.2, -0.5] },
 };
+
+export const OVERVIEW_PRESET: CameraPreset = CAMERA_LAYER_PRESETS.overview;
 
 export const CAMERA_PRESETS: Record<LandmarkId, CameraPreset> = {
   postbox: {
@@ -56,28 +61,40 @@ export const CAMERA_PRESETS: Record<LandmarkId, CameraPreset> = {
   },
 };
 
+const TRANSITION_LAMBDA = 2.9;
+const PORTRAIT_DISTANCE_BOOST = 1.34;
+const MIN_DISTANCE = 8;
+const MAX_DISTANCE = 46;
+const MIN_POLAR = 0.28;
+const MAX_POLAR = 1.92;
+
 export default function CameraRig() {
   const { camera, size } = useThree();
   const controlsRef = useRef<ElementRef<typeof OrbitControls>>(null);
+
   const focusedLandmark = useIslandStore((state) => state.focusedLandmark);
   const overviewSignal = useIslandStore((state) => state.overviewSignal);
+  const cameraLayer = useIslandStore((state) => state.cameraLayer);
+  const cameraLayerSignal = useIslandStore((state) => state.cameraLayerSignal);
 
   const isPortrait = size.width > 0 && size.height > size.width * 1.18;
-  const portraitBoost = isPortrait ? 1.62 : 1;
+  const portraitBoost = isPortrait ? PORTRAIT_DISTANCE_BOOST : 1;
 
-  const overviewCamera = useMemo(() => {
-    const target = new THREE.Vector3(...OVERVIEW_PRESET.targetPos);
-    const offset = new THREE.Vector3(...OVERVIEW_PRESET.cameraPos).sub(target);
-    offset.multiplyScalar(portraitBoost);
-    return target.clone().add(offset);
-  }, [portraitBoost]);
-
-  const desiredCamera = useRef(overviewCamera.clone());
+  const desiredCamera = useRef(new THREE.Vector3(...OVERVIEW_PRESET.cameraPos));
   const desiredTarget = useRef(new THREE.Vector3(...OVERVIEW_PRESET.targetPos));
   const transitioning = useRef(false);
-  const returningOverview = useRef(false);
-  const relaxedLimits = useRef(false);
   const lastOverviewSignal = useRef(overviewSignal);
+  const lastLayerSignal = useRef(-1);
+
+  const applyPreset = useCallback((preset: CameraPreset, boost: number) => {
+    const target = new THREE.Vector3(...preset.targetPos);
+    const offset = new THREE.Vector3(...preset.cameraPos)
+      .sub(target)
+      .multiplyScalar(boost);
+    desiredTarget.current.copy(target);
+    desiredCamera.current.copy(target).add(offset);
+    transitioning.current = true;
+  }, []);
 
   useEffect(() => {
     if (camera instanceof THREE.PerspectiveCamera) {
@@ -89,6 +106,42 @@ export default function CameraRig() {
     }
   }, [camera, isPortrait]);
 
+  /* 三层视角切换 */
+  useEffect(() => {
+    if (lastLayerSignal.current === cameraLayerSignal) {
+      return;
+    }
+    lastLayerSignal.current = cameraLayerSignal;
+    applyPreset(CAMERA_LAYER_PRESETS[cameraLayer], portraitBoost);
+  }, [cameraLayer, cameraLayerSignal, portraitBoost, applyPreset]);
+
+  /* 地标聚焦 */
+  useEffect(() => {
+    if (!focusedLandmark) {
+      return;
+    }
+    applyPreset(CAMERA_PRESETS[focusedLandmark], isPortrait ? 1.1 : 1);
+  }, [focusedLandmark, isPortrait, applyPreset]);
+
+  /* 「回到全景」 */
+  useEffect(() => {
+    if (overviewSignal === lastOverviewSignal.current) {
+      return;
+    }
+    lastOverviewSignal.current = overviewSignal;
+    applyPreset(CAMERA_LAYER_PRESETS.overview, portraitBoost);
+  }, [overviewSignal, portraitBoost, applyPreset]);
+
+  /* 竖屏 / 横屏切换时重新适配当前视角 */
+  useEffect(() => {
+    if (useIslandStore.getState().focusedLandmark) {
+      return;
+    }
+    applyPreset(CAMERA_LAYER_PRESETS[cameraLayer], portraitBoost);
+    // 仅在屏幕比例变化时执行，不响应 cameraLayer 自身变化。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [portraitBoost]);
+
   const scratch = useMemo(
     () => ({
       cameraDistance: 0,
@@ -96,47 +149,6 @@ export default function CameraRig() {
     }),
     [],
   );
-
-  useEffect(() => {
-    const controls = controlsRef.current;
-    if (!controls || useIslandStore.getState().focusedLandmark || relaxedLimits.current) {
-      return;
-    }
-    controls.target.set(
-      OVERVIEW_PRESET.targetPos[0],
-      OVERVIEW_PRESET.targetPos[1],
-      OVERVIEW_PRESET.targetPos[2],
-    );
-    camera.position.copy(overviewCamera);
-    controls.update();
-  }, [camera, overviewCamera]);
-
-  useEffect(() => {
-    if (!focusedLandmark) {
-      return;
-    }
-    const preset = CAMERA_PRESETS[focusedLandmark];
-    desiredCamera.current.set(preset.cameraPos[0], preset.cameraPos[1], preset.cameraPos[2]);
-    desiredTarget.current.set(preset.targetPos[0], preset.targetPos[1], preset.targetPos[2]);
-    relaxedLimits.current = true;
-    returningOverview.current = false;
-    transitioning.current = true;
-  }, [focusedLandmark]);
-
-  useEffect(() => {
-    if (overviewSignal === lastOverviewSignal.current) {
-      return;
-    }
-    lastOverviewSignal.current = overviewSignal;
-    desiredCamera.current.copy(overviewCamera);
-    desiredTarget.current.set(
-      OVERVIEW_PRESET.targetPos[0],
-      OVERVIEW_PRESET.targetPos[1],
-      OVERVIEW_PRESET.targetPos[2],
-    );
-    returningOverview.current = true;
-    transitioning.current = true;
-  }, [overviewSignal, overviewCamera]);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -148,7 +160,6 @@ export default function CameraRig() {
       if (useIslandStore.getState().focusedLandmark) {
         useIslandStore.getState().setFocusedLandmark(null);
         useIslandStore.getState().closeLandmarkModal();
-        returningOverview.current = false;
         transitioning.current = false;
       }
     };
@@ -169,78 +180,62 @@ export default function CameraRig() {
 
     if (transitioning.current) {
       controls.enabled = false;
-      if (relaxedLimits.current) {
-        controls.minDistance = 3;
-        controls.maxDistance = 48;
-        controls.minPolarAngle = 0.06;
-        controls.maxPolarAngle = Math.PI - 0.06;
-      }
 
-      const lambda = 2.8;
       camera.position.x = THREE.MathUtils.damp(
         camera.position.x,
         desiredCamera.current.x,
-        lambda,
+        TRANSITION_LAMBDA,
         safeDelta,
       );
       camera.position.y = THREE.MathUtils.damp(
         camera.position.y,
         desiredCamera.current.y,
-        lambda,
+        TRANSITION_LAMBDA,
         safeDelta,
       );
       camera.position.z = THREE.MathUtils.damp(
         camera.position.z,
         desiredCamera.current.z,
-        lambda,
+        TRANSITION_LAMBDA,
         safeDelta,
       );
       controls.target.x = THREE.MathUtils.damp(
         controls.target.x,
         desiredTarget.current.x,
-        lambda,
+        TRANSITION_LAMBDA,
         safeDelta,
       );
       controls.target.y = THREE.MathUtils.damp(
         controls.target.y,
         desiredTarget.current.y,
-        lambda,
+        TRANSITION_LAMBDA,
         safeDelta,
       );
       controls.target.z = THREE.MathUtils.damp(
         controls.target.z,
         desiredTarget.current.z,
-        lambda,
+        TRANSITION_LAMBDA,
         safeDelta,
       );
       camera.lookAt(controls.target);
 
       scratch.cameraDistance = camera.position.distanceTo(desiredCamera.current);
       scratch.targetDistance = controls.target.distanceTo(desiredTarget.current);
-      if (scratch.cameraDistance < 0.035 && scratch.targetDistance < 0.035) {
+      if (scratch.cameraDistance < 0.04 && scratch.targetDistance < 0.04) {
         transitioning.current = false;
         controls.enabled = true;
-        if (returningOverview.current) {
-          returningOverview.current = false;
-          relaxedLimits.current = false;
-        }
         controls.update();
       }
       return;
     }
 
-    controls.enabled = true;
-    if (relaxedLimits.current) {
-      controls.minDistance = 3;
-      controls.maxDistance = 48;
-      controls.minPolarAngle = 0.06;
-      controls.maxPolarAngle = Math.PI - 0.06;
-    } else {
-      controls.minDistance = 10;
-      controls.maxDistance = isPortrait ? 44 : 32;
-      controls.minPolarAngle = 0.38;
-      controls.maxPolarAngle = 1.25;
+    if (!controls.enabled) {
+      controls.enabled = true;
     }
+    controls.minDistance = MIN_DISTANCE;
+    controls.maxDistance = MAX_DISTANCE;
+    controls.minPolarAngle = MIN_POLAR;
+    controls.maxPolarAngle = MAX_POLAR;
   });
 
   return (
@@ -248,14 +243,14 @@ export default function CameraRig() {
       ref={controlsRef}
       makeDefault
       enablePan={false}
-      minPolarAngle={0.38}
-      maxPolarAngle={1.25}
-      minDistance={10}
-      maxDistance={isPortrait ? 44 : 32}
+      minPolarAngle={MIN_POLAR}
+      maxPolarAngle={MAX_POLAR}
+      minDistance={MIN_DISTANCE}
+      maxDistance={MAX_DISTANCE}
       enableDamping
-      dampingFactor={0.07}
-      rotateSpeed={0.62}
-      zoomSpeed={0.8}
+      dampingFactor={0.055}
+      rotateSpeed={0.72}
+      zoomSpeed={0.82}
     />
   );
 }

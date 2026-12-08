@@ -1,12 +1,13 @@
 /**
- * 果冻海（spec §2.2）。
+ * 真·立体果冻海（spec §2.2）。
  *
- * - 半径 18、厚度 2.4 的立体水盆，顶面 124 × 40 高细分圆盘；
- * - 双层指数正弦 / Gerstner 风格波浪 + 解析法线；
- * - 菲涅尔边缘高光、背光 SSS 荧光波峰、近岛浅水提亮与浪花环；
- * - uRippleOrigin / uRippleTime 支持点击海面与旅人靠岸涟漪；
- * - uAtmosphereMix 在圣诞冰青与跨年粉金之间平滑过渡；
- * - 水下发光星砂粒子体现果冻体积感。
+ * 复刻 `nano-sun99/island-jelly` 的立体水盒结构：
+ * - 顶面 `NearSea`：地形高度图驱动水深色与透明度（0.10 → 0.44，菲涅尔到 0.85），
+ *   五次方菲涅尔天空反射、260 次方锐利高光、岸线泡沫与点击波纹；
+ * - 侧面 `WaterWall`：沿圆角方形边界贴合海床的半透明水柱切面；
+ * - 上下 `BlockRim` / `BlockBottomRim`：clearcoat 玻璃亮边；
+ * - `Caustics`：复制地形网格抬高 0.025 的 AdditiveBlending 动态焦散；
+ * - `UnderwaterLife`：冰晶珊瑚、海藻、气泡与环绕游动的发光光鱼。
  */
 
 import { useMemo } from 'react';
@@ -16,222 +17,128 @@ import * as THREE from 'three';
 import { useIslandStore } from '../../state/useIslandStore';
 import { createDampedPalette, dampPalette } from './palette';
 import { seaRippleSignal, triggerSeaRipple } from './seaRipple';
+import {
+  BLOCK_BOTTOM,
+  BLOCK_RADIUS,
+  BLOCK_SIZE,
+  TERRAIN_SAMPLE_GLSL,
+  WATER_LEVEL,
+  blockSDF,
+  createCausticGeometry,
+  createCurtainGeometry,
+  createSeabedTerrainGeometry,
+  createTerrainTexture,
+  createTerrainUniforms,
+  terrainHeightAt,
+} from './seabedField';
+import UnderwaterLife from './UnderwaterLife';
 
-const WATER_RADIUS = 18;
-const ANGULAR_SEGMENTS = 124;
-const RADIAL_RINGS = 40;
+const SURFACE_SEGMENTS = 96;
+const WHITE = new THREE.Color('#FFFFFF');
 
-/** uIslandCenters 的 vec3 约定为 (x, z, radius)。 */
-const ISLAND_CENTERS = [
-  new THREE.Vector3(4.0, 3.8, 6.2),
-  new THREE.Vector3(0, -0.9, 4.3),
-  new THREE.Vector3(-8.5, -1.8, 3.3),
-  new THREE.Vector3(0, -11.6, 3.7),
-];
-
-function createJellySurfaceGeometry(): THREE.BufferGeometry {
-  const positions: number[] = [0, 0, 0];
-  const indices: number[] = [];
-
-  for (let ring = 1; ring <= RADIAL_RINGS; ring += 1) {
-    const radius = (ring / RADIAL_RINGS) * WATER_RADIUS;
-    for (let seg = 0; seg < ANGULAR_SEGMENTS; seg += 1) {
-      const angle = (seg / ANGULAR_SEGMENTS) * Math.PI * 2;
-      positions.push(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
-    }
-  }
-
-  const ringStart = (ring: number) => 1 + (ring - 1) * ANGULAR_SEGMENTS;
-
-  for (let seg = 0; seg < ANGULAR_SEGMENTS; seg += 1) {
-    const a = ringStart(1) + seg;
-    const b = ringStart(1) + ((seg + 1) % ANGULAR_SEGMENTS);
-    indices.push(0, b, a);
-  }
-
-  for (let ring = 1; ring < RADIAL_RINGS; ring += 1) {
-    const inner = ringStart(ring);
-    const outer = ringStart(ring + 1);
-    for (let seg = 0; seg < ANGULAR_SEGMENTS; seg += 1) {
-      const next = (seg + 1) % ANGULAR_SEGMENTS;
-      const a = inner + seg;
-      const b = inner + next;
-      const c = outer + seg;
-      const d = outer + next;
-      indices.push(a, b, c);
-      indices.push(b, d, c);
-    }
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  geometry.computeBoundingSphere();
+function createWaterSurfaceGeometry(): THREE.PlaneGeometry {
+  const geometry = new THREE.PlaneGeometry(
+    BLOCK_SIZE,
+    BLOCK_SIZE,
+    SURFACE_SEGMENTS,
+    SURFACE_SEGMENTS,
+  );
+  geometry.rotateX(-Math.PI / 2);
   return geometry;
 }
 
-function createJellyWallGeometry(): THREE.LatheGeometry {
-  const profile = [
-    new THREE.Vector2(WATER_RADIUS, 0.02),
-    new THREE.Vector2(WATER_RADIUS + 0.26, -0.12),
-    new THREE.Vector2(WATER_RADIUS + 0.4, -0.55),
-    new THREE.Vector2(WATER_RADIUS + 0.22, -1.25),
-    new THREE.Vector2(WATER_RADIUS - 0.15, -2.15),
-    new THREE.Vector2(WATER_RADIUS - 0.3, -2.45),
-  ];
-  return new THREE.LatheGeometry(profile, 128);
-}
-
-interface StarSandBuffers {
-  geometry: THREE.BufferGeometry;
-  material: THREE.ShaderMaterial;
-}
-
-function createStarSand(): StarSandBuffers {
-  let seed = 20270101;
-  const random = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 0x1_0000_0000;
-  };
-
-  const count = 820;
-  const positions = new Float32Array(count * 3);
-  const phases = new Float32Array(count);
-  const sizes = new Float32Array(count);
-  const gold = new Float32Array(count);
-
-  for (let index = 0; index < count; index += 1) {
-    const radius = Math.sqrt(random()) * (WATER_RADIUS - 1.1);
-    const angle = random() * Math.PI * 2;
-    positions[index * 3] = Math.cos(angle) * radius;
-    positions[index * 3 + 1] = -0.2 - random() * 1.9;
-    positions[index * 3 + 2] = Math.sin(angle) * radius;
-    phases[index] = random() * Math.PI * 2;
-    sizes[index] = 1.1 + random() * 2.6;
-    gold[index] = random() > 0.82 ? 1 : 0;
-  }
-
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-  geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-  geometry.setAttribute('aGold', new THREE.BufferAttribute(gold, 1));
-
-  const material = new THREE.ShaderMaterial({
-    uniforms: {
-      uTime: { value: 0 },
-      uMix: { value: 0 },
-      uColorA: { value: new THREE.Color('#9EFFEB') },
-      uColorB: { value: new THREE.Color('#FFE494') },
-    },
-    vertexShader: /* glsl */ `
-      uniform float uTime;
-      attribute float aPhase;
-      attribute float aSize;
-      attribute float aGold;
-      varying float vTwinkle;
-      varying float vGold;
-
-      void main() {
-        vec3 p = position;
-        p.y += sin(uTime * 0.6 + aPhase) * 0.05;
-        p.x += sin(uTime * 0.3 + aPhase * 1.7) * 0.05;
-        p.z += cos(uTime * 0.26 + aPhase * 1.3) * 0.05;
-        vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = aSize * (86.0 / max(0.1, -mvPosition.z));
-        gl_Position = projectionMatrix * mvPosition;
-        vTwinkle = 0.42 + 0.58 * sin(uTime * 1.7 + aPhase * 3.1);
-        vGold = aGold;
-      }
-    `,
-    fragmentShader: /* glsl */ `
-      uniform vec3 uColorA;
-      uniform vec3 uColorB;
-      uniform float uMix;
-      varying float vTwinkle;
-      varying float vGold;
-
-      void main() {
-        vec2 centered = gl_PointCoord - 0.5;
-        float distanceToCenter = length(centered) * 2.0;
-        if (distanceToCenter > 1.0) discard;
-        float soft = smoothstep(1.0, 0.08, distanceToCenter);
-        vec3 cool = uColorA * (0.55 + 0.3 * vTwinkle);
-        vec3 warm = mix(uColorB, vec3(1.0, 0.78, 0.4), vGold * 0.4);
-        vec3 color = mix(cool, warm, clamp(uMix + vGold * 0.35, 0.0, 1.0));
-        gl_FragColor = vec4(color, soft * soft * (0.1 + 0.16 * vTwinkle));
-        #include <colorspace_fragment>
-      }
-    `,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    toneMapped: false,
+function createWaterWallGeometry(): THREE.BufferGeometry {
+  return createCurtainGeometry({
+    rows: 12,
+    inset: 0.018,
+    top: () => WATER_LEVEL + 0.015,
+    bottom: (x, z) => terrainHeightAt(x, z) - 0.02,
   });
-
-  return { geometry, material };
 }
 
-const WATER_VERTEX_SHADER = /* glsl */ `
+/* ------------------------------------------------------------------ */
+/* 圆角玻璃亮边                                                        */
+/* ------------------------------------------------------------------ */
+
+function appendRoundedRect(path: THREE.Shape | THREE.Path, size: number, radius: number): void {
+  const half = size / 2;
+  const x = -half;
+  const y = -half;
+  path.moveTo(x + radius, y);
+  path.lineTo(x + size - radius, y);
+  path.quadraticCurveTo(x + size, y, x + size, y + radius);
+  path.lineTo(x + size, y + size - radius);
+  path.quadraticCurveTo(x + size, y + size, x + size - radius, y + size);
+  path.lineTo(x + radius, y + size);
+  path.quadraticCurveTo(x, y + size, x, y + size - radius);
+  path.lineTo(x, y + radius);
+  path.quadraticCurveTo(x, y, x + radius, y);
+}
+
+function createBlockRimGeometry(): THREE.ExtrudeGeometry {
+  const shape = new THREE.Shape();
+  appendRoundedRect(shape, BLOCK_SIZE, BLOCK_RADIUS);
+  const hole = new THREE.Path();
+  appendRoundedRect(hole, BLOCK_SIZE - 0.16, BLOCK_RADIUS - 0.08);
+  shape.holes.push(hole);
+
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.06,
+    bevelEnabled: true,
+    bevelThickness: 0.018,
+    bevelSize: 0.018,
+    bevelSegments: 1,
+    curveSegments: 32,
+  });
+  geometry.rotateX(-Math.PI / 2);
+  return geometry;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shader                                                              */
+/* ------------------------------------------------------------------ */
+
+const WATER_VERTEX = /* glsl */ `
   uniform float uTime;
   uniform vec2 uRippleOrigin;
   uniform float uRippleTime;
 
   varying vec3 vWorldPos;
-  varying vec3 vNormalWorld;
-  varying float vHeight;
+  varying vec3 vNormalW;
   varying vec2 vXz;
+  varying float vHeight;
   varying float vCrest;
 
-  float swellWave(
-    vec2 p,
-    vec2 dir,
-    float frequency,
-    float speed,
-    float amplitude,
-    float time,
-    out float slope
-  ) {
-    float phase = dot(p, dir) * frequency + time * speed;
+  float swell(vec2 p, vec2 dir, float frequency, float speed, float amplitude, inout vec2 gradient) {
+    float phase = dot(p, dir) * frequency + uTime * speed;
     float sine = sin(phase) * 0.5 + 0.5;
     float height = amplitude * sine * sine;
-    slope = amplitude * sine * cos(phase) * frequency;
+    float slope = amplitude * sine * cos(phase) * frequency;
+    gradient += dir * slope;
     return height;
   }
 
   void main() {
     vec2 p = position.xz;
-    vec2 graded = vec2(0.0);
+    vec2 gradient = vec2(0.0);
     float height = 0.0;
-    float slope = 0.0;
 
-    vec2 dir1 = normalize(vec2(1.0, 0.36));
-    height += swellWave(p, dir1, 0.42, 1.05, 0.105, uTime, slope);
-    graded += dir1 * slope;
+    height += swell(p, normalize(vec2(1.0, 0.34)), 0.34, 0.9, 0.045, gradient);
+    height += swell(p, normalize(vec2(-0.42, 1.0)), 0.58, 1.25, 0.028, gradient);
+    height += swell(p, normalize(vec2(0.8, -0.7)), 1.35, 1.8, 0.012, gradient);
 
-    vec2 dir2 = normalize(vec2(-0.45, 1.0));
-    height += swellWave(p, dir2, 0.72, 1.45, 0.062, uTime, slope);
-    graded += dir2 * slope;
-
-    vec2 dir3 = normalize(vec2(0.8, -0.7));
-    height += swellWave(p, dir3, 1.65, 2.1, 0.026, uTime, slope);
-    graded += dir3 * slope;
-
-    float ripple = 0.0;
     float elapsed = uTime - uRippleTime;
     if (elapsed > 0.0 && elapsed < 6.0) {
       vec2 delta = p - uRippleOrigin;
       float distanceToOrigin = length(delta) + 0.0001;
-      float phase = distanceToOrigin * 2.65 - elapsed * 5.2;
+      float phase = distanceToOrigin * 2.8 - elapsed * 5.4;
       float envelope =
         exp(-elapsed * 0.85) *
-        exp(-distanceToOrigin * 0.11) *
-        smoothstep(0.0, 0.55, elapsed);
-      ripple = 0.11 * sin(phase) * envelope;
-      float slopeR = 0.11 * (2.65 * cos(phase) - 0.11 * sin(phase)) * envelope;
-      graded += (delta / distanceToOrigin) * slopeR;
-      height += ripple;
+        exp(-distanceToOrigin * 0.10) *
+        smoothstep(0.0, 0.5, elapsed);
+      height += 0.075 * sin(phase) * envelope;
+      float slope = 0.075 * (2.8 * cos(phase) - 0.10 * sin(phase)) * envelope;
+      gradient += (delta / distanceToOrigin) * slope;
     }
 
     vec3 displaced = vec3(position.x, position.y + height, position.z);
@@ -239,200 +146,316 @@ const WATER_VERTEX_SHADER = /* glsl */ `
     vWorldPos = worldPosition.xyz;
     vXz = p;
     vHeight = height;
-    vCrest = smoothstep(0.03, 0.16, height);
-    vNormalWorld = normalize(mat3(modelMatrix) * normalize(vec3(-graded.x, 1.0, -graded.y)));
+    vCrest = smoothstep(0.028, 0.075, height);
+    vNormalW = normalize(vec3(-gradient.x, 1.0, -gradient.y));
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
   }
 `;
 
-const WATER_FRAGMENT_SHADER = /* glsl */ `
+const WATER_FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uAtmosphereMix;
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
   uniform vec3 uSssColor;
   uniform vec3 uFoamColor;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uSunColor;
   uniform vec3 uLightDir;
-  uniform vec3 uIslandCenters[4];
   uniform vec2 uRippleOrigin;
   uniform float uRippleTime;
 
   varying vec3 vWorldPos;
-  varying vec3 vNormalWorld;
-  varying float vHeight;
+  varying vec3 vNormalW;
   varying vec2 vXz;
+  varying float vHeight;
   varying float vCrest;
 
+  ${TERRAIN_SAMPLE_GLSL}
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
   void main() {
-    vec3 normal = normalize(vNormalWorld);
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float fresnel = pow(1.0 - max(dot(normal, viewDir), 0.0), 3.0);
+    vec2 p = vWorldPos.xz;
+    float border = sdRoundBox(p, vec2(uBlockHalf), uBlockRadius);
+    if (border > 0.0) discard;
+    float blockEdge = smoothstep(0.0, -0.03, border);
 
-    float minShore = 100.0;
-    for (int index = 0; index < 4; index += 1) {
-      vec2 center = uIslandCenters[index].xy;
-      float radius = uIslandCenters[index].z;
-      minShore = min(minShore, distance(vXz, center) - radius);
-    }
+    float groundY = sampleTerrain(p);
+    float depth = max(0.0, uWaterLevel - groundY);
+    float land = 1.0 - smoothstep(uWaterLevel - 0.03, uWaterLevel + 0.02, groundY);
+    if (land < 0.01) discard;
 
-    float shallow = smoothstep(2.5, -0.25, minShore);
-    float foamRing =
-      smoothstep(0.85, 0.0, minShore) *
-      smoothstep(-0.9, 0.05, minShore);
-    float foamPattern =
-      0.5 +
-      0.5 * sin(vXz.x * 3.2 + uTime * 1.35) * sin(vXz.y * 2.7 - uTime * 1.05 + 0.7);
-    float shoreFoam = foamRing * smoothstep(0.22, 0.92, foamPattern) * 0.22;
+    vec3 detail = vec3(
+      sin(p.x * 2.5 + uTime * 1.35) * 0.045
+        + sin(p.y * 3.3 - uTime * 1.1 + p.x * 0.9) * 0.024,
+      0.0,
+      cos(p.y * 2.8 - uTime * 1.2) * 0.045
+        + cos(p.x * 3.7 + uTime * 0.9 + p.y * 0.7) * 0.022
+    );
+    float fine =
+      sin(p.x * 7.4 + p.y * 5.4 - uTime * 2.2) * 0.011 +
+      sin(p.x * 8.8 - p.y * 6.8 + uTime * 1.9) * 0.007;
+    detail.x += fine;
+    detail.z += fine * 0.8;
+    detail.x += (noise2(p * 3.0 + vec2(uTime * 0.2, -uTime * 0.15)) - 0.5) * 0.05;
+    detail.z += (noise2(p * 3.0 + vec2(7.1, 2.3) + vec2(-uTime * 0.17, uTime * 0.19)) - 0.5) * 0.05;
 
-    float crest = vCrest;
-    float crestBreak =
-      smoothstep(
-        0.55,
-        0.98,
-        sin(vXz.x * 1.9 + vXz.y * 2.35 + uTime * 1.25) * 0.5 + 0.5
-      );
-    float waveFoam = crest * crestBreak * 0.12;
+    vec3 N = normalize(vNormalW + detail);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float ndv = max(dot(N, V), 0.0);
+    float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
 
-    vec3 base = mix(uDeepColor, uShallowColor, clamp(shallow * 0.5 + crest * 0.24, 0.0, 1.0));
+    vec3 R = reflect(-V, N);
+    vec3 skyRef = mix(uSkyHorizon, uSkyTop, smoothstep(-0.02, 0.72, R.y));
+    vec3 L = normalize(uLightDir);
+    float sunGlow = pow(max(dot(R, L), 0.0), 220.0);
+    skyRef += uSunColor * sunGlow * 0.9;
+    skyRef += uSunColor * pow(max(dot(R, L), 0.0), 22.0) * 0.14;
+    skyRef += mix(uShallowColor, uFoamColor, 0.4) * pow(1.0 - abs(R.y), 6.0) * 0.2;
 
-    float backLight = pow(clamp(dot(viewDir, -uLightDir), 0.0, 1.0), 3.5);
-    float sssMask = smoothstep(-0.03, 0.13, vHeight) * (0.35 + 0.65 * crest) * backLight;
-    vec3 subsurface = uSssColor * sssMask * 0.9;
-    vec3 foamTint = mix(uShallowColor, uFoamColor, 0.55);
+    float dt = smoothstep(0.0, 2.9, depth);
+    vec3 color = mix(uShallowColor, uDeepColor, dt);
+    color = mix(color, uSssColor, (1.0 - smoothstep(0.0, 0.5, depth)) * 0.22);
+    color = mix(color, skyRef, clamp(F * 0.68 + 0.04, 0.0, 0.84));
 
-    vec3 halfVector = normalize(uLightDir + viewDir);
-    float specular = pow(max(dot(normal, halfVector), 0.0), 96.0) * 0.85;
-    float glint = pow(max(dot(normal, halfVector), 0.0), 260.0) * 1.05;
-    vec3 specularColor = mix(vec3(1.0), uFoamColor, 0.35 + uAtmosphereMix * 0.2);
+    vec3 H = normalize(L + V);
+    float specular =
+      pow(max(dot(N, H), 0.0), 260.0) * 2.4 +
+      pow(max(dot(N, H), 0.0), 30.0) * 0.08 +
+      pow(max(dot(N, H), 0.0), 12.0) * 0.05;
+    color += uSunColor * specular;
+
+    float shoreBand = 1.0 - smoothstep(0.02, 0.24, depth);
+    float foamNoise = noise2(p * 8.2 + vec2(uTime * 0.18, -uTime * 0.12));
+    float foam = shoreBand * smoothstep(0.56, 0.82, foamNoise) * 0.72;
+    float crest = smoothstep(0.04, 0.09, vHeight);
+    foam += crest * smoothstep(0.42, 0.8, noise2(p * 10.5 + uTime * 0.25)) * 0.36;
+    foam = clamp(foam, 0.0, 1.0);
+    color = mix(color, uFoamColor, foam * (0.34 + uAtmosphereMix * 0.06));
 
     float rippleGlow = 0.0;
     float rippleElapsed = uTime - uRippleTime;
     if (rippleElapsed > 0.0 && rippleElapsed < 6.0) {
-      float ringDistance = distance(vXz, uRippleOrigin);
-      float ring = sin(ringDistance * 2.65 - rippleElapsed * 5.2);
+      float ringDistance = distance(p, uRippleOrigin);
+      float ring = sin(ringDistance * 2.8 - rippleElapsed * 5.4);
       rippleGlow =
-        smoothstep(0.55, 1.0, ring) *
+        smoothstep(0.5, 1.0, ring) *
         exp(-rippleElapsed * 0.7) *
-        exp(-ringDistance * 0.07);
+        exp(-ringDistance * 0.06);
     }
+    color += mix(uShallowColor, uFoamColor, 0.5) * rippleGlow * 0.5;
 
-    vec3 color = base + subsurface;
-    color += specularColor * (specular + glint);
-    color += foamTint * (shoreFoam + waveFoam + rippleGlow * 0.55);
-    color += mix(uShallowColor, uFoamColor, 0.4) * fresnel * 0.34;
+    float blockFoam = smoothstep(-0.12, 0.0, border);
+    color = mix(color, uFoamColor, blockFoam * 0.08);
 
-    float alpha = clamp(
-      0.8 + fresnel * 0.07 + (shoreFoam + waveFoam) * 0.09,
-      0.78,
-      0.92
-    );
-    gl_FragColor = vec4(color, alpha);
+    float alpha = mix(0.10, 0.44, smoothstep(0.0, 2.8, depth));
+    alpha = mix(alpha, 0.85, F * 0.62);
+    alpha = mix(alpha, 0.92, foam * 0.35);
+    alpha = clamp(alpha, 0.10, 0.92);
+
+    gl_FragColor = vec4(color, alpha * blockEdge * land);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
 
-const WALL_VERTEX_SHADER = /* glsl */ `
+const WALL_VERTEX = /* glsl */ `
+  attribute float aColumn;
   varying vec3 vWorldPos;
-  varying vec3 vNormalWorld;
+  varying vec3 vNormalW;
+  varying float vColumn;
 
   void main() {
     vec4 worldPosition = modelMatrix * vec4(position, 1.0);
     vWorldPos = worldPosition.xyz;
-    vNormalWorld = normalize(mat3(modelMatrix) * normal);
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vColumn = aColumn;
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
   }
 `;
 
-const WALL_FRAGMENT_SHADER = /* glsl */ `
+const WALL_FRAGMENT = /* glsl */ `
   uniform float uTime;
+  uniform float uWaterLevel;
   uniform float uAtmosphereMix;
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
+  uniform vec3 uSssColor;
   uniform vec3 uFoamColor;
+  uniform vec3 uSkyTop;
+
   varying vec3 vWorldPos;
-  varying vec3 vNormalWorld;
+  varying vec3 vNormalW;
+  varying float vColumn;
 
   void main() {
-    vec3 viewDir = normalize(cameraPosition - vWorldPos);
-    float fresnel = pow(1.0 - max(dot(normalize(vNormalWorld), viewDir), 0.0), 2.3);
-    float depthMix = smoothstep(-2.45, 0.05, vWorldPos.y);
-    vec3 color = mix(uDeepColor * 0.45, uShallowColor, depthMix * 0.66);
-    color += uShallowColor * fresnel * 0.3;
+    if (vWorldPos.y > uWaterLevel) discard;
+
+    float columnMix = smoothstep(0.18, 2.9, vColumn);
+    float depthRatio = clamp((uWaterLevel - vWorldPos.y) / max(vColumn, 0.01), 0.0, 1.0);
+    vec3 color = mix(uShallowColor, uSssColor, 0.22 + depthRatio * 0.18);
+    color = mix(color, uDeepColor, smoothstep(0.24, 1.0, depthRatio) * 0.85);
+    color = mix(uShallowColor, color, 0.32 + columnMix * 0.6);
+
+    vec3 N = normalize(vNormalW);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float fresnel = pow(1.0 - abs(dot(N, V)), 3.0);
+    color = mix(color, uSkyTop, fresnel * 0.2);
 
     float shimmer =
-      0.5 + 0.5 * sin(vWorldPos.y * 21.0 + uTime * 1.35 + vWorldPos.x * 0.8);
-    color += mix(uShallowColor, uFoamColor, 0.42) * pow(shimmer, 9.0) * 0.09 * (0.35 + depthMix);
+      0.5 + 0.5 * sin(vWorldPos.y * 19.0 + uTime * 1.2 + vWorldPos.x * 0.7);
+    color += mix(uShallowColor, uFoamColor, 0.4) * pow(shimmer, 9.0) * 0.08;
 
-    float rimFoam =
-      smoothstep(0.42, 0.0, abs(vWorldPos.y)) *
-      (0.35 + 0.65 * (sin(vWorldPos.x * 2.4 + vWorldPos.z * 1.7 + uTime) * 0.5 + 0.5));
-    color += uFoamColor * rimFoam * 0.1;
-
-    float alpha = clamp(0.58 + fresnel * 0.24 + depthMix * 0.08, 0.54, 0.88);
-    gl_FragColor = vec4(color, alpha);
+    float alpha = mix(0.10, 0.30, columnMix) * mix(0.85, 1.15, depthRatio);
+    alpha = mix(alpha, alpha + 0.13, fresnel);
+    alpha = mix(alpha, alpha + 0.08, uAtmosphereMix * 0.3);
+    gl_FragColor = vec4(color, clamp(alpha, 0.08, 0.58));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
 `;
 
+const CAUSTIC_VERTEX = /* glsl */ `
+  varying vec3 vWorldPos;
+  varying float vGroundY;
+
+  void main() {
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldPos = worldPosition.xyz;
+    vGroundY = position.y - 0.025;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const CAUSTIC_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uAtmosphereMix;
+  uniform float uWaterLevel;
+  uniform vec3 uCoolColor;
+  uniform vec3 uWarmColor;
+
+  varying vec3 vWorldPos;
+  varying float vGroundY;
+
+  float caustic(vec2 p, float t) {
+    vec2 q = p;
+    q.x += sin(q.y * 1.6 + t * 0.55) * 0.35;
+    q.y += cos(q.x * 1.25 - t * 0.45) * 0.35;
+    float a = sin(q.x * 2.4 + t * 0.8) + sin(q.y * 2.8 - t * 0.7);
+    float b = sin((q.x + q.y) * 2.0 + t * 0.65) + sin((q.x - q.y) * 2.2 - t * 0.55);
+    float v = abs(a) + abs(b);
+    return pow(max(0.0, 1.0 - v * 0.33), 4.0);
+  }
+
+  void main() {
+    float depth = uWaterLevel - vGroundY;
+    if (depth < 0.01) discard;
+    float c = caustic(vWorldPos.xz * 3.0, uTime * 0.3);
+    float fade = smoothstep(0.0, 0.18, depth) * (1.0 - smoothstep(2.6, 3.6, depth));
+    vec3 color = mix(uCoolColor, uWarmColor, uAtmosphereMix * 0.5);
+    gl_FragColor = vec4(color * c * fade * 0.13, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+/* ------------------------------------------------------------------ */
+/* 组件                                                                */
+/* ------------------------------------------------------------------ */
+
 export default function JellySea() {
   const atmosphereMode = useIslandStore((state) => state.atmosphereMode);
   const palette = useMemo(createDampedPalette, []);
-  const surfaceGeometry = useMemo(createJellySurfaceGeometry, []);
-  const wallGeometry = useMemo(createJellyWallGeometry, []);
-  const starSand = useMemo(createStarSand, []);
-  const bottomGeometry = useMemo(() => {
-    const geometry = new THREE.CircleGeometry(WATER_RADIUS - 0.35, 96);
-    geometry.rotateX(-Math.PI / 2);
-    return geometry;
-  }, []);
 
-  const uniforms = useMemo(() => {
+  const terrainTexture = useMemo(createTerrainTexture, []);
+  const terrainGeometry = useMemo(createSeabedTerrainGeometry, []);
+  const causticGeometry = useMemo(
+    () => createCausticGeometry(terrainGeometry),
+    [terrainGeometry],
+  );
+  const surfaceGeometry = useMemo(createWaterSurfaceGeometry, []);
+  const wallGeometry = useMemo(createWaterWallGeometry, []);
+  const rimGeometry = useMemo(createBlockRimGeometry, []);
+
+  const surfaceUniforms = useMemo(() => {
     return {
+      ...createTerrainUniforms(terrainTexture),
       uTime: { value: 0 },
       uAtmosphereMix: { value: 0 },
       uDeepColor: { value: new THREE.Color() },
       uShallowColor: { value: new THREE.Color() },
       uSssColor: { value: new THREE.Color() },
       uFoamColor: { value: new THREE.Color() },
-      uLightDir: { value: new THREE.Vector3(-0.35, -0.5, -0.8).normalize() },
+      uSkyTop: { value: new THREE.Color() },
+      uSkyHorizon: { value: new THREE.Color() },
+      uSunColor: { value: new THREE.Color() },
+      uLightDir: { value: new THREE.Vector3(0.42, 0.78, 0.46).normalize() },
       uRippleOrigin: { value: new THREE.Vector2(8.4, -0.8) },
       uRippleTime: { value: -1000 },
-      uIslandCenters: { value: ISLAND_CENTERS },
     };
-  }, []);
+  }, [terrainTexture]);
 
-  const wallUniforms = useMemo(() => {
-    return {
+  const wallUniforms = useMemo(
+    () => ({
       uTime: { value: 0 },
+      uWaterLevel: { value: WATER_LEVEL },
       uAtmosphereMix: { value: 0 },
       uDeepColor: { value: new THREE.Color() },
       uShallowColor: { value: new THREE.Color() },
+      uSssColor: { value: new THREE.Color() },
       uFoamColor: { value: new THREE.Color() },
-    };
-  }, []);
+      uSkyTop: { value: new THREE.Color() },
+    }),
+    [],
+  );
 
-  const waterMaterial = useMemo(
+  const causticUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uAtmosphereMix: { value: 0 },
+      uWaterLevel: { value: WATER_LEVEL },
+      uCoolColor: { value: new THREE.Color('#9EFFEB') },
+      uWarmColor: { value: new THREE.Color('#FFD875') },
+    }),
+    [],
+  );
+
+  const surfaceMaterial = useMemo(
     () =>
       new THREE.ShaderMaterial({
-        uniforms,
-        vertexShader: WATER_VERTEX_SHADER,
-        fragmentShader: WATER_FRAGMENT_SHADER,
+        uniforms: surfaceUniforms,
+        vertexShader: WATER_VERTEX,
+        fragmentShader: WATER_FRAGMENT,
         transparent: true,
         depthWrite: false,
-        side: THREE.FrontSide,
+        side: THREE.DoubleSide,
         toneMapped: true,
       }),
-    [uniforms],
+    [surfaceUniforms],
   );
 
   const wallMaterial = useMemo(
     () =>
       new THREE.ShaderMaterial({
         uniforms: wallUniforms,
-        vertexShader: WALL_VERTEX_SHADER,
-        fragmentShader: WALL_FRAGMENT_SHADER,
+        vertexShader: WALL_VERTEX,
+        fragmentShader: WALL_FRAGMENT,
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -441,12 +464,48 @@ export default function JellySea() {
     [wallUniforms],
   );
 
-  const bottomMaterial = useMemo(
+  const causticMaterial = useMemo(
     () =>
-      new THREE.MeshBasicMaterial({
-        color: new THREE.Color('#061225'),
+      new THREE.ShaderMaterial({
+        uniforms: causticUniforms,
+        vertexShader: CAUSTIC_VERTEX,
+        fragmentShader: CAUSTIC_FRAGMENT,
         transparent: true,
-        opacity: 0.92,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    [causticUniforms],
+  );
+
+  const rimMaterial = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#DDF8F2',
+        roughness: 0.16,
+        metalness: 0,
+        transparent: true,
+        opacity: 0.62,
+        clearcoat: 1,
+        clearcoatRoughness: 0.08,
+        envMapIntensity: 1.15,
+        depthWrite: false,
+      }),
+    [],
+  );
+
+  const bottomRimMaterial = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#8FE4D8',
+        roughness: 0.18,
+        metalness: 0,
+        transparent: true,
+        opacity: 0.46,
+        clearcoat: 1,
+        clearcoatRoughness: 0.1,
+        envMapIntensity: 1.05,
         depthWrite: false,
       }),
     [],
@@ -455,65 +514,87 @@ export default function JellySea() {
   useFrame((state, delta) => {
     const elapsed = state.clock.elapsedTime;
     const safeDelta = Math.min(delta, 0.08);
-    const mix = dampPalette(palette, atmosphereMode, safeDelta, 1.6);
+    const mix = dampPalette(palette, atmosphereMode, safeDelta, 1.55);
     const ripple = seaRippleSignal.current;
 
-    waterMaterial.uniforms.uTime.value = elapsed;
-    waterMaterial.uniforms.uAtmosphereMix.value = mix;
-    (waterMaterial.uniforms.uDeepColor.value as THREE.Color).copy(palette.jellyDeep);
-    (waterMaterial.uniforms.uShallowColor.value as THREE.Color).copy(palette.jellyShallow);
-    (waterMaterial.uniforms.uSssColor.value as THREE.Color).copy(palette.jellySss);
-    (waterMaterial.uniforms.uFoamColor.value as THREE.Color).copy(palette.foam);
-    (waterMaterial.uniforms.uRippleOrigin.value as THREE.Vector2).set(ripple.x, ripple.z);
-    waterMaterial.uniforms.uRippleTime.value = ripple.time;
+    surfaceUniforms.uTime.value = elapsed;
+    surfaceUniforms.uAtmosphereMix.value = mix;
+    (surfaceUniforms.uDeepColor.value as THREE.Color).copy(palette.jellyDeep);
+    (surfaceUniforms.uShallowColor.value as THREE.Color).copy(palette.jellyShallow);
+    (surfaceUniforms.uSssColor.value as THREE.Color).copy(palette.jellySss);
+    (surfaceUniforms.uFoamColor.value as THREE.Color).copy(palette.foam);
+    (surfaceUniforms.uSkyTop.value as THREE.Color).copy(palette.skyTop);
+    (surfaceUniforms.uSkyHorizon.value as THREE.Color).copy(palette.skyHorizon);
+    (surfaceUniforms.uSunColor.value as THREE.Color).copy(palette.warmAccent);
+    (surfaceUniforms.uRippleOrigin.value as THREE.Vector2).set(ripple.x, ripple.z);
+    surfaceUniforms.uRippleTime.value = ripple.time;
 
-    wallMaterial.uniforms.uTime.value = elapsed;
-    wallMaterial.uniforms.uAtmosphereMix.value = mix;
-    (wallMaterial.uniforms.uDeepColor.value as THREE.Color).copy(palette.jellyDeep);
-    (wallMaterial.uniforms.uShallowColor.value as THREE.Color).copy(palette.jellyShallow);
-    (wallMaterial.uniforms.uFoamColor.value as THREE.Color).copy(palette.foam);
+    wallUniforms.uTime.value = elapsed;
+    wallUniforms.uAtmosphereMix.value = mix;
+    (wallUniforms.uDeepColor.value as THREE.Color).copy(palette.jellyDeep);
+    (wallUniforms.uShallowColor.value as THREE.Color).copy(palette.jellyShallow);
+    (wallUniforms.uSssColor.value as THREE.Color).copy(palette.jellySss);
+    (wallUniforms.uFoamColor.value as THREE.Color).copy(palette.foam);
+    (wallUniforms.uSkyTop.value as THREE.Color).copy(palette.skyTop);
 
-    const sandMaterial = starSand.material;
-    sandMaterial.uniforms.uTime.value = elapsed;
-    sandMaterial.uniforms.uMix.value = mix;
-    (sandMaterial.uniforms.uColorA.value as THREE.Color).copy(palette.jellySss);
-    (sandMaterial.uniforms.uColorB.value as THREE.Color).copy(palette.warmAccent);
+    causticUniforms.uTime.value = elapsed;
+    causticUniforms.uAtmosphereMix.value = mix;
+    (causticUniforms.uCoolColor.value as THREE.Color).copy(palette.jellySss);
+    (causticUniforms.uWarmColor.value as THREE.Color).copy(palette.warmAccent);
+
+    rimMaterial.color.copy(palette.foam).lerp(WHITE, 0.35);
   });
 
   const handleClick = (event: ThreeEvent<MouseEvent>) => {
     event.stopPropagation();
-    const time = waterMaterial.uniforms.uTime.value as number;
-    triggerSeaRipple(event.point.x, event.point.z, time);
+    const { x, z } = event.point;
+    if (blockSDF(x, z) > 0) {
+      return;
+    }
+    if (terrainHeightAt(x, z) > WATER_LEVEL - 0.02) {
+      return;
+    }
+    const elapsed = surfaceUniforms.uTime.value as number;
+    triggerSeaRipple(x, z, elapsed);
   };
 
   return (
     <group>
       <mesh
+        geometry={causticGeometry}
+        material={causticMaterial}
+        renderOrder={1}
+        frustumCulled={false}
+      />
+
+      <UnderwaterLife />
+
+      <mesh
         geometry={surfaceGeometry}
-        material={waterMaterial}
-        onClick={handleClick}
+        material={surfaceMaterial}
+        position={[0, WATER_LEVEL, 0]}
         renderOrder={4}
+        onClick={handleClick}
       />
 
       <mesh
         geometry={wallGeometry}
         material={wallMaterial}
-        position={[0, 0, 0]}
         renderOrder={3}
+        frustumCulled={false}
       />
 
       <mesh
-        geometry={bottomGeometry}
-        material={bottomMaterial}
-        position={[0, -2.44, 0]}
-        renderOrder={1}
+        geometry={rimGeometry}
+        material={rimMaterial}
+        position={[0, WATER_LEVEL - 0.03, 0]}
+        renderOrder={5}
       />
-
-      <points
-        geometry={starSand.geometry}
-        material={starSand.material}
-        frustumCulled={false}
-        renderOrder={2}
+      <mesh
+        geometry={rimGeometry}
+        material={bottomRimMaterial}
+        position={[0, BLOCK_BOTTOM, 0]}
+        renderOrder={5}
       />
     </group>
   );

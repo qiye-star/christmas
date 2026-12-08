@@ -10,11 +10,30 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Compass, Footprints, Link2, Sparkles, Star, Unlink, X } from 'lucide-react';
 import { LANDMARK_META, LANDMARK_ORDER } from '../config/landmarkMeta';
 import { useIslandStore } from '../state/useIslandStore';
+import type { CameraLayerPreset } from '../state/useIslandStore';
+
+const CAMERA_LAYER_OPTIONS: ReadonlyArray<{
+  id: CameraLayerPreset;
+  emoji: string;
+  label: string;
+}> = [
+  { id: 'overview', emoji: '🏔️', label: '全景' },
+  { id: 'underwater', emoji: '🫧', label: '透视海底' },
+  { id: 'underside', emoji: '🔮', label: '晶洞底座' },
+];
+
+const CAMERA_LAYER_LABEL: Record<CameraLayerPreset, string> = {
+  overview: '全景漫游',
+  underwater: '透视海底',
+  underside: '晶洞底座',
+};
 
 export default function LookDevHud() {
   const visitedLandmarks = useIslandStore((state) => state.visitedLandmarks);
   const atmosphereMode = useIslandStore((state) => state.atmosphereMode);
   const setAtmosphereMode = useIslandStore((state) => state.setAtmosphereMode);
+  const cameraLayer = useIslandStore((state) => state.cameraLayer);
+  const setCameraLayer = useIslandStore((state) => state.setCameraLayer);
   const bridgeRotated = useIslandStore((state) => state.bridgeRotated);
   const toggleBridgeRotated = useIslandStore((state) => state.toggleBridgeRotated);
   const returnToOverview = useIslandStore((state) => state.returnToOverview);
@@ -138,6 +157,31 @@ export default function LookDevHud() {
               </button>
             </div>
           </div>
+
+          <div className="mt-2 flex items-center gap-1 rounded-full border border-white/[0.06] bg-black/25 p-0.5">
+            <span className="px-2 text-[0.56rem] uppercase tracking-[0.18em] text-slate-500">
+              视角
+            </span>
+            {CAMERA_LAYER_OPTIONS.map((option) => {
+              const active = cameraLayer === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => setCameraLayer(option.id)}
+                  aria-pressed={active}
+                  className={`flex flex-1 items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[0.66rem] transition ${
+                    active
+                      ? 'bg-auroraPrimary/16 text-[#C6FFEE] shadow-[0_0_16px_rgba(79,255,176,0.2)]'
+                      : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-200'
+                  }`}
+                >
+                  <span aria-hidden="true">{option.emoji}</span>
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </header>
 
@@ -231,7 +275,7 @@ export default function LookDevHud() {
                 ? `提灯旅人正在前往 · ${targetMeta.shortName}`
                 : '点击地标，旅人会提灯走过去'}
             </span>
-            <span>{focusedLandmark ? '地标特写中' : '全景漫游'}</span>
+            <span>{focusedLandmark ? '地标特写中' : CAMERA_LAYER_LABEL[cameraLayer]}</span>
           </div>
 
           <div className="lookdev-nav flex snap-x snap-mandatory gap-1 overflow-x-auto pb-2">
