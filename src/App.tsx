@@ -1,6 +1,12 @@
 import { useCallback, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import CabinScene from './scenes/CabinScene';
 import ChristmasTreeScene from './scenes/ChristmasTreeScene';
+import GachaScene from './scenes/GachaScene';
+import LakeScene from './scenes/LakeScene';
+import ObservatoryScene from './scenes/ObservatoryScene';
+import PetScene from './scenes/PetScene';
+import PostboxScene from './scenes/PostboxScene';
 import LookDevHud from './ui/LookDevHud';
 import WinterIslandCanvas, { LookDevFallback, isWebGLAvailable } from './scene/WinterIslandCanvas';
 import { useIslandStore } from './state/useIslandStore';
@@ -46,7 +52,7 @@ export default function App() {
         ) : null}
       </AnimatePresence>
 
-      <AnimatePresence>
+      <AnimatePresence mode="wait">
         {activeScene === 'tree' ? (
           <motion.div
             key="fullscreen-christmas-tree-scene"
@@ -57,6 +63,22 @@ export default function App() {
             className="pointer-events-none fixed inset-0 z-40"
           >
             <ChristmasTreeScene />
+          </motion.div>
+        ) : activeScene ? (
+          <motion.div
+            key={`fullscreen-theater-${activeScene}`}
+            initial={{ opacity: 0, scale: 0.985 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.985 }}
+            transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+            className="fixed inset-0 z-40"
+          >
+            {activeScene === 'cabin' ? <CabinScene /> : null}
+            {activeScene === 'gacha' ? <GachaScene /> : null}
+            {activeScene === 'lake' ? <LakeScene /> : null}
+            {activeScene === 'pet' ? <PetScene /> : null}
+            {activeScene === 'postbox' ? <PostboxScene /> : null}
+            {activeScene === 'observatory' ? <ObservatoryScene /> : null}
           </motion.div>
         ) : null}
       </AnimatePresence>

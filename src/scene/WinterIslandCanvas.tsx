@@ -17,6 +17,7 @@ import { createDampedPalette, dampPalette } from './environment/palette';
 import JellySea from './environment/JellySea';
 import AuroraSky from './environment/AuroraSky';
 import SnowParticles from './environment/SnowParticles';
+import SkyStarlightTrain from './environment/SkyStarlightTrain';
 import IslandTerrain from './environment/IslandTerrain';
 import IceSoilWall from './environment/IceSoilWall';
 import UndersideCavern from './environment/UndersideCavern';
@@ -508,8 +509,8 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
   const treeThemeId = useTreeTheaterStore((s) => s.themeId);
   const treeBg = TREE_THEMES[treeThemeId].bgColor;
 
-  // 立即同步休眠标记：主岛常驻显存、隐藏不绘制且跳过 useFrame，返回果冻星岛 <1ms 零卡顿！
-  hubRuntime.paused = isTreeTheater;
+  // 立即同步休眠标记：切入任意全屏剧场时主岛常驻显存并暂停逐帧更新，返回果冻星岛 <1ms 零卡顿！
+  hubRuntime.paused = activeScene !== null;
 
   return (
     <CanvasErrorBoundary onError={handleFatal}>
@@ -545,11 +546,12 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
           <UndersideCavern />
           <CrystalBridge />
           <HiddenBottle />
+          <SkyStarlightTrain />
           <Traveler />
           <SnowParticles />
         </group>
 
-        <CameraRig paused={isTreeTheater} />
+        <CameraRig paused={activeScene !== null} />
 
         {isTreeTheater ? <ChristmasTreeStage3D /> : null}
 

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { giftConfig } from '../config/giftConfig';
 import { LANDMARK_META, LANDMARK_ORDER } from '../config/landmarkMeta';
+import type { LandmarkId } from '../scene/navigation/pathGraph';
 import { unlockTreeAudio } from '../audio/treeChime';
 import { hubRuntime, triggerSnowSweep } from '../scene/hubRuntime';
 import { useIslandStore } from '../state/useIslandStore';
@@ -75,7 +76,7 @@ export default function LookDevHud() {
 
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [snowSweeping, setSnowSweeping] = useState(false);
-  const wasWalkingToTreeRef = useRef(false);
+  const wasWalkingToLandmarkRef = useRef<LandmarkId | null>(null);
 
   const activeMeta = activeModal ? LANDMARK_META[activeModal] : null;
   const weatherMeta = WEATHER_ICON[weatherMode];
@@ -98,28 +99,38 @@ export default function LookDevHud() {
     return () => window.clearTimeout(timer);
   }, [activeTreeQuote, clearTreeQuote]);
 
-  // 小人走到圣诞树下：先触发 0.38s 镜头柔和俯冲推近树冠 + 粉金星光幕布，再 0ms 切入全屏剧场
+  // 小人走到任意地标后：圣诞树带俯冲推近，其余地标带 260ms 星光幕布，零卡顿切入对应全屏剧场
   useEffect(() => {
     if (isWalking) {
-      wasWalkingToTreeRef.current = targetNodeId === 'tree';
+      wasWalkingToLandmarkRef.current = targetNodeId;
       return;
     }
 
+    const arrivedTarget = wasWalkingToLandmarkRef.current;
     if (
-      wasWalkingToTreeRef.current &&
+      arrivedTarget !== null &&
       activeScene === null &&
-      activeModal === 'tree' &&
-      currentNodeId === 'tree'
+      activeModal === arrivedTarget &&
+      currentNodeId === arrivedTarget
     ) {
-      hubRuntime.enteringTreeDive = true;
-      const veilTimer = window.setTimeout(() => {
-        setSceneTransitioning(true);
-      }, 280);
-      const enterTimer = window.setTimeout(() => {
-        wasWalkingToTreeRef.current = false;
-        hubRuntime.enteringTreeDive = false;
-        enterScene('tree');
-      }, 540);
+      const isTree = arrivedTarget === 'tree';
+      if (isTree) {
+        hubRuntime.enteringTreeDive = true;
+      }
+      const veilTimer = window.setTimeout(
+        () => {
+          setSceneTransitioning(true);
+        },
+        isTree ? 280 : 120,
+      );
+      const enterTimer = window.setTimeout(
+        () => {
+          wasWalkingToLandmarkRef.current = null;
+          hubRuntime.enteringTreeDive = false;
+          enterScene(arrivedTarget);
+        },
+        isTree ? 540 : 360,
+      );
 
       return () => {
         window.clearTimeout(veilTimer);
@@ -129,8 +140,8 @@ export default function LookDevHud() {
       };
     }
 
-    if (activeModal !== 'tree') {
-      wasWalkingToTreeRef.current = false;
+    if (activeModal !== arrivedTarget) {
+      wasWalkingToLandmarkRef.current = null;
     }
     return undefined;
   }, [
@@ -149,14 +160,16 @@ export default function LookDevHud() {
     window.setTimeout(() => setSnowSweeping(false), 650);
   };
 
-  const handleDirectEnterTree = () => {
-    wasWalkingToTreeRef.current = false;
-    unlockTreeAudio();
-    hubRuntime.enteringTreeDive = true;
+  const handleDirectEnterTheater = (landmark: LandmarkId) => {
+    wasWalkingToLandmarkRef.current = null;
+    if (landmark === 'tree') {
+      unlockTreeAudio();
+      hubRuntime.enteringTreeDive = true;
+    }
     setSceneTransitioning(true);
     window.setTimeout(() => {
       hubRuntime.enteringTreeDive = false;
-      enterScene('tree');
+      enterScene(landmark);
     }, 240);
   };
 
@@ -255,46 +268,36 @@ export default function LookDevHud() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {activeMeta && activeModal !== 'tree' ? (
+          {activeMeta && !hubRuntime.enteringTreeDive ? (
             <motion.div
-              key={activeMeta.id}
-              initial={{ opacity: 0, y: 14, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.97 }}
-              transition={{ type: 'spring', stiffness: 320, damping: 28 }}
-              className="pointer-events-auto w-full max-w-md rounded-[1.25rem] border bg-[#0A1022]/86 px-3.5 py-2.5 shadow-[0_18px_48px_rgba(0,0,0,0.48)] backdrop-blur-2xl"
-              style={{ borderColor: `${activeMeta.accent}55` }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-base">{activeMeta.emoji}</span>
-                  <p className="text-[0.8rem] font-medium text-white">{activeMeta.name}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={closeLandmarkModal}
-                  aria-label="关闭地标预览"
-                  className="rounded-full p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <p className="mt-1.5 text-[0.68rem] leading-5 text-slate-300">{activeMeta.teaser}</p>
-            </motion.div>
-          ) : activeModal === 'tree' && !hubRuntime.enteringTreeDive ? (
-            <motion.div
-              key="tree-quick-enter"
+              key={`quick-enter-${activeMeta.id}`}
               initial={{ opacity: 0, y: 12, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.96 }}
-              className="pointer-events-auto"
+              transition={{ type: 'spring', stiffness: 340, damping: 26 }}
+              className="pointer-events-auto flex items-center gap-1.5"
             >
               <button
                 type="button"
-                onClick={handleDirectEnterTree}
-                className="inline-flex items-center gap-1.5 rounded-full border border-pink-300/50 bg-gradient-to-r from-[#8D2861]/90 via-[#D65094]/88 to-[#D99B48]/85 px-4 py-2 text-xs font-semibold tracking-wide text-white shadow-[0_0_24px_rgba(255,112,190,0.4)] backdrop-blur-xl transition hover:brightness-110 active:scale-95"
+                onClick={() => handleDirectEnterTheater(activeMeta.id)}
+                className="inline-flex items-center gap-1.5 rounded-full border px-4 py-2 text-xs font-semibold tracking-wide text-white shadow-[0_12px_30px_rgba(0,0,0,0.45)] backdrop-blur-xl transition hover:brightness-110 active:scale-95"
+                style={{
+                  borderColor: `${activeMeta.accent}88`,
+                  background: `linear-gradient(135deg, ${activeMeta.accent}42, rgba(11,17,36,0.9))`,
+                  boxShadow: `0 0 24px ${activeMeta.accent}35, 0 10px 26px rgba(0,0,0,0.45)`,
+                }}
               >
-                ✨ 进入粉金圣诞树剧场
+                <span aria-hidden="true">{activeMeta.emoji}</span>
+                <span>进入{activeMeta.name}剧场</span>
+                <span aria-hidden="true">→</span>
+              </button>
+              <button
+                type="button"
+                onClick={closeLandmarkModal}
+                aria-label="关闭入口提示"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/45 text-slate-300 backdrop-blur-xl transition hover:bg-black/65 hover:text-white active:scale-95"
+              >
+                <X className="h-3.5 w-3.5" />
               </button>
             </motion.div>
           ) : null}
