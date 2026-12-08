@@ -13,6 +13,9 @@ interface AudioWindow extends Window {
 }
 
 const NOTE_FREQ = {
+  C3: 130.81,
+  G3: 196.0,
+  C4: 261.63,
   C5: 523.25,
   D5: 587.33,
   E5: 659.25,
@@ -28,20 +31,27 @@ const NOTE_FREQ = {
 
 const PHASE1_ARP: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
   { time: 0.14, freq: NOTE_FREQ.C5, gain: 0.15, decay: 1.35 },
-  { time: 0.62, freq: NOTE_FREQ.D5, gain: 0.14, decay: 1.25 },
-  { time: 0.96, freq: NOTE_FREQ.E5, gain: 0.15, decay: 1.25 },
-  { time: 1.32, freq: NOTE_FREQ.G5, gain: 0.15, decay: 1.3 },
-  { time: 1.68, freq: NOTE_FREQ.A5, gain: 0.16, decay: 1.35 },
-  { time: 2.04, freq: NOTE_FREQ.C6, gain: 0.17, decay: 1.4 },
-  { time: 2.4, freq: NOTE_FREQ.D6, gain: 0.17, decay: 1.45 },
-  { time: 2.76, freq: NOTE_FREQ.E6, gain: 0.18, decay: 1.5 },
-  { time: 3.16, freq: NOTE_FREQ.G6, gain: 0.2, decay: 1.65 },
+  { time: 0.56, freq: NOTE_FREQ.D5, gain: 0.14, decay: 1.25 },
+  { time: 0.92, freq: NOTE_FREQ.E5, gain: 0.15, decay: 1.25 },
+  { time: 1.28, freq: NOTE_FREQ.G5, gain: 0.15, decay: 1.3 },
+  { time: 1.64, freq: NOTE_FREQ.A5, gain: 0.16, decay: 1.35 },
+  { time: 2.0, freq: NOTE_FREQ.C6, gain: 0.17, decay: 1.4 },
+  { time: 2.36, freq: NOTE_FREQ.D6, gain: 0.17, decay: 1.45 },
+  { time: 2.74, freq: NOTE_FREQ.E6, gain: 0.18, decay: 1.45 },
+  // 3.12s 终音后在 3.38–3.60s 留出 0.22s 戏剧性「屏息真空静音」，3.60s 瞬间爆发交响低音！
+  { time: 3.12, freq: NOTE_FREQ.G6, gain: 0.2, decay: 0.28 },
 ];
 
 const PHASE2_CHORD: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
-  { time: 3.58, freq: NOTE_FREQ.C6, gain: 0.22, decay: 2.7 },
-  { time: 3.62, freq: NOTE_FREQ.G6, gain: 0.18, decay: 2.85 },
-  { time: 3.66, freq: NOTE_FREQ.C7, gain: 0.15, decay: 3.0 },
+  { time: 3.6, freq: NOTE_FREQ.C6, gain: 0.23, decay: 2.85 },
+  { time: 3.63, freq: NOTE_FREQ.G6, gain: 0.19, decay: 3.0 },
+  { time: 3.67, freq: NOTE_FREQ.C7, gain: 0.16, decay: 3.15 },
+];
+
+const PHASE2_SYMPHONY_BASS: ReadonlyArray<{ time: number; freq: number; gain: number; duration: number }> = [
+  { time: 3.6, freq: NOTE_FREQ.C3, gain: 0.22, duration: 3.8 },
+  { time: 3.62, freq: NOTE_FREQ.G3, gain: 0.16, duration: 3.5 },
+  { time: 3.64, freq: NOTE_FREQ.C4, gain: 0.13, duration: 3.2 },
 ];
 
 const PHASE3_SPARKLES: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
@@ -209,7 +219,52 @@ function scheduleHarpTone(
   }
 }
 
-/** 播放与三阶段生长编排同步的圣诞树竖琴琶音 + 顶星铃音 + 散落星铃。 */
+function scheduleSymphonyPadTone(
+  ctx: AudioContext,
+  destination: AudioNode,
+  startAt: number,
+  freq: number,
+  peakGain: number,
+  durationSec: number,
+): void {
+  const oscSub = ctx.createOscillator();
+  const oscWarm = ctx.createOscillator();
+  const filter = ctx.createBiquadFilter();
+  const env = ctx.createGain();
+
+  oscSub.type = 'sine';
+  oscSub.frequency.setValueAtTime(freq, startAt);
+
+  oscWarm.type = 'sawtooth';
+  oscWarm.frequency.setValueAtTime(freq, startAt);
+  oscWarm.detune.setValueAtTime(5, startAt);
+
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(freq * 2.8, startAt);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(180, freq * 1.35), startAt + durationSec);
+  filter.Q.setValueAtTime(0.9, startAt);
+
+  env.gain.setValueAtTime(0.0001, startAt);
+  env.gain.linearRampToValueAtTime(peakGain, startAt + 0.085);
+  env.gain.exponentialRampToValueAtTime(peakGain * 0.52, startAt + durationSec * 0.45);
+  env.gain.exponentialRampToValueAtTime(0.0001, startAt + durationSec);
+
+  const warmGain = ctx.createGain();
+  warmGain.gain.setValueAtTime(0.28, startAt);
+
+  oscSub.connect(env);
+  oscWarm.connect(warmGain);
+  warmGain.connect(env);
+  env.connect(filter);
+  filter.connect(destination);
+
+  oscSub.start(startAt);
+  oscWarm.start(startAt);
+  oscSub.stop(startAt + durationSec + 0.06);
+  oscWarm.stop(startAt + durationSec + 0.06);
+}
+
+/** 播放与三阶段生长编排同步的圣诞树竖琴琶音 + 真空屏息 + 交响低音共鸣 + 顶星铃音 + 散落星铃。 */
 export function playTreeGrowthSequenceSound(muted = false): void {
   stopTreeChime();
   if (muted) {
@@ -236,6 +291,13 @@ export function playTreeGrowthSequenceSound(muted = false): void {
         return;
       }
       scheduleHarpTone(ctx, bus, baseTime + note.time, note.freq, note.gain, note.decay, false);
+    }
+
+    for (const bass of PHASE2_SYMPHONY_BASS) {
+      if (generation !== sequenceGeneration) {
+        return;
+      }
+      scheduleSymphonyPadTone(ctx, bus, baseTime + bass.time, bass.freq, bass.gain, bass.duration);
     }
 
     for (const bell of PHASE2_CHORD) {

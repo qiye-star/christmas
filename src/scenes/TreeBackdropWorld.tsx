@@ -1,10 +1,12 @@
 /**
- * 圣诞树剧场纯黑星夜空间微生态（已移除极光、雪山、弯月与冰湖背景，保留极致纯净深空反差）：
+ * 圣诞树剧场巨树广场微生态与尺度锚点系统：
  *
- * - 保留纯黑深空中的偶发/许愿 6 颗流星雨（`SkyMeteors`）；
- * - 保留树底绕轨发光微缩星光小火车（`BaseStarlightTrain`）；
- * - 保留可亲手点击「🏮 放灯」放飞的暖金许愿孔明灯（`FloatingSkyLanterns`）；
- * - 保留开场 0.0–1.5s 树底纯光环破空点火涟漪（`IgnitionRing`）。
+ * - 极微小「树底仰望提灯旅人」剪影 + 外围「隐约迷你暗雪松林」剪影（`PlazaScaleAnchors`）：
+ *   以 1/32 树高的微型人物与 1/14 树高的外围林带，瞬间引爆 30 米通天巨树的视觉体量感；
+ * - 树底等比微缩 54% 精致蒸汽机车星光小火车（`BaseStarlightTrain`）；
+ * - 深空偶发/许愿 6 颗流星雨（`SkyMeteors`）；
+ * - 可亲手点击「🏮 放灯」放飞的精致暖金许愿孔明灯（`FloatingSkyLanterns`）；
+ * - 开场 0.0–1.8s 树底纯光环破空点火涟漪（`IgnitionPulseRings`）。
  */
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -13,7 +15,7 @@ import * as THREE from 'three';
 import { TREE_THEMES } from './treeTheaterStore';
 import type { TreeThemeId } from './treeTheaterStore';
 
-const TREE_BASE_Y = -3.65;
+const TREE_BASE_Y = -4.25;
 const SCRATCH_COL = new THREE.Color();
 
 function createSeededRandom(seed: number): () => number {
@@ -294,10 +296,11 @@ function SkyMeteors({
 }
 
 /* ------------------------------------------------------------------ */
-/* 3. 树底绕轨发光微缩星光小火车（车头灯 + 3 节车厢 + 粉金星尘烟圈）       */
+/* 3. 树底绕轨等比微缩星光小火车（车头灯 + 3 节车厢 + 粉金星尘烟圈）       */
 /* ------------------------------------------------------------------ */
 
-const TRAIN_RADIUS = 4.08;
+const TRAIN_RADIUS = 3.88;
+const TRAIN_CAR_SCALE = 0.54;
 const SMOKE_COUNT = 16;
 
 function BaseStarlightTrain({
@@ -311,10 +314,11 @@ function BaseStarlightTrain({
 }) {
   const trainCarsGroupRef = useRef<THREE.Group>(null);
   const trackMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const trackOuterMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const carsRef = useRef<Array<THREE.Group | null>>([]);
   const smokeRef = useRef<THREE.InstancedMesh>(null);
 
-  const smokeGeo = useMemo(() => new THREE.SphereGeometry(0.055, 8, 6), []);
+  const smokeGeo = useMemo(() => new THREE.SphereGeometry(0.032, 8, 6), []);
   const smokeMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -361,44 +365,50 @@ function BaseStarlightTrain({
     const safeDt = Math.min(delta, 0.05);
     const scatter = scatterRef.current;
 
-    // 树底微缩金丝轨道在开场 0.25s 即微亮显现，作为巨树底部的尺度参照锚点！
+    // 树底微缩金丝轨道在开场 0.2s 即微亮显现，作为巨树底部的尺度参照锚点！
     if (trackMatRef.current) {
-      const trackVis = clamp01((t - 0.2) / 0.8) * (1 - scatter * 0.92);
-      trackMatRef.current.opacity = trackVis * 0.48;
+      const trackVis = clamp01((t - 0.18) / 0.8) * (1 - scatter * 0.92);
+      trackMatRef.current.opacity = trackVis * 0.46;
       trackMatRef.current.visible = trackVis > 0.01;
     }
+    if (trackOuterMatRef.current) {
+      const trackVis = clamp01((t - 0.18) / 0.8) * (1 - scatter * 0.92);
+      trackOuterMatRef.current.opacity = trackVis * 0.3;
+      trackOuterMatRef.current.visible = trackVis > 0.01;
+    }
 
-    const showP = clamp01((t - 5.8) / 1.4);
+    const showP = clamp01((t - 5.6) / 1.4);
     const visScale = easeOutBack(showP) * (1 - scatter * 0.92);
 
     if (trainCarsGroupRef.current) {
       trainCarsGroupRef.current.visible = visScale > 0.02;
-      trainCarsGroupRef.current.scale.setScalar(Math.max(0.001, visScale));
     }
     if (visScale <= 0.02) return;
 
-    const headAngle = state.clock.elapsedTime * 0.28;
-    const spacings = [0, -0.175, -0.34, -0.505];
+    const headAngle = state.clock.elapsedTime * 0.24;
+    const spacings = [0, -0.105, -0.205, -0.305];
+    const carScale = Math.max(0.001, visScale * TRAIN_CAR_SCALE);
 
     for (let i = 0; i < spacings.length; i += 1) {
       const car = carsRef.current[i];
       if (!car) continue;
       const a = headAngle + spacings[i];
-      car.position.set(Math.cos(a) * TRAIN_RADIUS, TREE_BASE_Y - 0.06, Math.sin(a) * TRAIN_RADIUS);
+      car.position.set(Math.cos(a) * TRAIN_RADIUS, TREE_BASE_Y - 0.11, Math.sin(a) * TRAIN_RADIUS);
       car.rotation.y = -a;
+      car.scale.setScalar(carScale);
     }
 
     smokeTimerRef.current -= safeDt;
     if (smokeTimerRef.current <= 0) {
-      smokeTimerRef.current = 0.14;
+      smokeTimerRef.current = 0.16;
       const slot = smokePool.current[smokeCursorRef.current];
       smokeCursorRef.current = (smokeCursorRef.current + 1) % SMOKE_COUNT;
       slot.active = true;
       slot.age = 0;
-      slot.life = 1.45;
-      slot.x = Math.cos(headAngle + 0.03) * TRAIN_RADIUS;
-      slot.y = TREE_BASE_Y + 0.25;
-      slot.z = Math.sin(headAngle + 0.03) * TRAIN_RADIUS;
+      slot.life = 1.35;
+      slot.x = Math.cos(headAngle + 0.02) * TRAIN_RADIUS;
+      slot.y = TREE_BASE_Y + 0.06;
+      slot.z = Math.sin(headAngle + 0.02) * TRAIN_RADIUS;
     }
 
     const smMesh = smokeRef.current;
@@ -436,7 +446,7 @@ function BaseStarlightTrain({
     <group>
       {/* 双圈微缩金丝铁轨（开场即作为树底尺度参照锚点亮起） */}
       <mesh position={[0, TREE_BASE_Y - 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[TRAIN_RADIUS - 0.085, TRAIN_RADIUS - 0.045, 96]} />
+        <ringGeometry args={[TRAIN_RADIUS - 0.055, TRAIN_RADIUS - 0.03, 96]} />
         <meshBasicMaterial
           ref={trackMatRef}
           color={theme.ribbonGold}
@@ -449,11 +459,12 @@ function BaseStarlightTrain({
         />
       </mesh>
       <mesh position={[0, TREE_BASE_Y - 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[TRAIN_RADIUS + 0.045, TRAIN_RADIUS + 0.085, 96]} />
+        <ringGeometry args={[TRAIN_RADIUS + 0.03, TRAIN_RADIUS + 0.055, 96]} />
         <meshBasicMaterial
+          ref={trackOuterMatRef}
           color={theme.ribbonGold}
           transparent
-          opacity={0.32}
+          opacity={0}
           blending={THREE.AdditiveBlending}
           side={THREE.DoubleSide}
           depthWrite={false}
@@ -655,12 +666,12 @@ function FloatingSkyLanterns({ lanternToken }: { lanternToken: number }) {
       slot.active = true;
       slot.age = 0;
       slot.baseAngle = Math.random() * Math.PI * 2;
-      slot.baseRadius = 3.8 + Math.random() * 1.4;
-      slot.y = TREE_BASE_Y + 0.2;
-      slot.riseSpeed = 0.88 + Math.random() * 0.35;
+      slot.baseRadius = 3.6 + Math.random() * 1.4;
+      slot.y = TREE_BASE_Y + 0.15;
+      slot.riseSpeed = 0.92 + Math.random() * 0.35;
       slot.spinSpeed = 0.22 + Math.random() * 0.14;
       slot.phase = Math.random() * Math.PI * 2;
-      slot.scale = 0.82 + Math.random() * 0.24;
+      slot.scale = 0.56 + Math.random() * 0.18;
     }
 
     for (let i = 0; i < LANTERN_POOL; i += 1) {
@@ -675,7 +686,7 @@ function FloatingSkyLanterns({ lanternToken }: { lanternToken: number }) {
 
       it.age += safeDt;
       it.y += it.riseSpeed * safeDt;
-      if (it.y > 14.5) {
+      if (it.y > 16.5) {
         it.active = false;
         node.visible = false;
         continue;
@@ -684,7 +695,7 @@ function FloatingSkyLanterns({ lanternToken }: { lanternToken: number }) {
       const angle = it.baseAngle + it.age * it.spinSpeed;
       const r = it.baseRadius + it.age * 0.24;
       const popIn = clamp01(it.age / 0.45);
-      const fadeTop = 1 - clamp01((it.y - 11.5) / 3.0);
+      const fadeTop = 1 - clamp01((it.y - 13.5) / 3.0);
 
       node.visible = true;
       node.position.set(
@@ -717,6 +728,217 @@ function FloatingSkyLanterns({ lanternToken }: { lanternToken: number }) {
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* 5. 巨树尺度心理锚点：树底微小提灯旅人剪影 + 外围微缩暗雪松林剪影       */
+/* ------------------------------------------------------------------ */
+
+const MINI_PINE_COUNT = 20;
+
+function PlazaScaleAnchors({
+  elapsedRef,
+  themeId,
+  scatterRef,
+}: {
+  elapsedRef: React.MutableRefObject<number>;
+  themeId: TreeThemeId;
+  scatterRef: React.MutableRefObject<number>;
+}) {
+  const rootRef = useRef<THREE.Group>(null);
+  const lanternArmRef = useRef<THREE.Group>(null);
+  const lanternGlowRef = useRef<THREE.Mesh>(null);
+  const lowerPineRef = useRef<THREE.InstancedMesh>(null);
+  const upperPineRef = useRef<THREE.InstancedMesh>(null);
+  const capPineRef = useRef<THREE.InstancedMesh>(null);
+
+  const lowerGeo = useMemo(() => new THREE.ConeGeometry(0.19, 0.44, 7), []);
+  const upperGeo = useMemo(() => new THREE.ConeGeometry(0.135, 0.34, 7), []);
+  const capGeo = useMemo(() => new THREE.ConeGeometry(0.085, 0.16, 7), []);
+
+  const pineDarkMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#11162C',
+        emissive: '#1D2548',
+        emissiveIntensity: 0.32,
+        roughness: 0.85,
+        metalness: 0.08,
+      }),
+    [],
+  );
+  const pineFrostMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#B8C8EC',
+        emissive: '#586A9C',
+        emissiveIntensity: 0.25,
+        roughness: 0.72,
+        metalness: 0.05,
+      }),
+    [],
+  );
+
+  const pineConfigs = useMemo(() => {
+    const rand = createSeededRandom(20271225);
+    return Array.from({ length: MINI_PINE_COUNT }, (_, idx) => {
+      // 刻意留出正前方观测通道（z > 0, |x| < 2.2）不遮挡镜头与提灯旅人
+      const baseAngle = (idx / MINI_PINE_COUNT) * Math.PI * 2 + (rand() - 0.5) * 0.22;
+      const r = 5.65 + rand() * 4.2;
+      let x = Math.cos(baseAngle) * r;
+      let z = Math.sin(baseAngle) * r;
+      if (z > 2.5 && Math.abs(x) < 2.6) {
+        x += x >= 0 ? 2.4 : -2.4;
+      }
+      const scale = 0.72 + rand() * 0.68; // 总高约 0.45..0.82（不到巨树的 1/12！）
+      return { x, z, scale, yaw: rand() * Math.PI * 2 };
+    });
+  }, []);
+
+  useEffect(() => {
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < MINI_PINE_COUNT; i += 1) {
+      const p = pineConfigs[i];
+      if (lowerPineRef.current) {
+        dummy.position.set(p.x, TREE_BASE_Y - 0.16 + 0.22 * p.scale, p.z);
+        dummy.rotation.set(0, p.yaw, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        lowerPineRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      if (upperPineRef.current) {
+        dummy.position.set(p.x, TREE_BASE_Y - 0.16 + 0.44 * p.scale, p.z);
+        dummy.rotation.set(0, p.yaw + 0.4, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        upperPineRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      if (capPineRef.current) {
+        dummy.position.set(p.x, TREE_BASE_Y - 0.16 + 0.58 * p.scale, p.z);
+        dummy.rotation.set(0, p.yaw + 0.8, 0);
+        dummy.scale.setScalar(p.scale);
+        dummy.updateMatrix();
+        capPineRef.current.setMatrixAt(i, dummy.matrix);
+      }
+    }
+    if (lowerPineRef.current) lowerPineRef.current.instanceMatrix.needsUpdate = true;
+    if (upperPineRef.current) upperPineRef.current.instanceMatrix.needsUpdate = true;
+    if (capPineRef.current) capPineRef.current.instanceMatrix.needsUpdate = true;
+  }, [pineConfigs]);
+
+  useEffect(() => {
+    return () => {
+      lowerGeo.dispose();
+      upperGeo.dispose();
+      capGeo.dispose();
+      pineDarkMat.dispose();
+      pineFrostMat.dispose();
+    };
+  }, [lowerGeo, upperGeo, capGeo, pineDarkMat, pineFrostMat]);
+
+  useFrame((state) => {
+    const t = elapsedRef.current;
+    const ct = state.clock.elapsedTime;
+    const scatter = scatterRef.current;
+
+    if (rootRef.current) {
+      const introFade = clamp01(t / 0.65);
+      const vis = introFade * (1 - scatter * 0.94);
+      rootRef.current.visible = vis > 0.02;
+    }
+
+    if (lanternArmRef.current) {
+      lanternArmRef.current.rotation.z = Math.sin(ct * 1.9) * 0.08;
+    }
+    if (lanternGlowRef.current) {
+      const s = 1 + Math.sin(ct * 3.8) * 0.14;
+      lanternGlowRef.current.scale.setScalar(s);
+    }
+  });
+
+  const theme = TREE_THEMES[themeId];
+  const travelerX = 1.55;
+  const travelerZ = 3.15;
+  const faceTreeYaw = Math.atan2(-travelerX, -travelerZ);
+
+  return (
+    <group ref={rootRef}>
+      {/* 极微小「树底仰望提灯旅人」（身高仅 0.30 单位 ≈ 巨树 1/32，瞬间赋予 30 米通天尺度震撼！） */}
+      <group position={[travelerX, TREE_BASE_Y - 0.15, travelerZ]} rotation={[0, faceTreeYaw, 0]}>
+        {/* 冬日风衣斗篷剪影 */}
+        <mesh position={[0, 0.11, 0]}>
+          <coneGeometry args={[0.062, 0.22, 10]} />
+          <meshStandardMaterial color="#1A1830" emissive="#2B2446" emissiveIntensity={0.35} roughness={0.75} />
+        </mesh>
+        {/* 暖红/粉金围巾点缀 */}
+        <mesh position={[0, 0.215, 0]}>
+          <torusGeometry args={[0.032, 0.011, 6, 12]} />
+          <meshStandardMaterial color={theme.foliageLight} emissive={theme.foliageMid} emissiveIntensity={0.45} />
+        </mesh>
+        {/* 仰望树顶的头部 */}
+        <mesh position={[0, 0.26, -0.008]} rotation={[-0.45, 0, 0]}>
+          <sphereGeometry args={[0.036, 10, 8]} />
+          <meshStandardMaterial color="#FFE2D0" roughness={0.55} />
+        </mesh>
+        {/* 小绒帽 */}
+        <mesh position={[0, 0.292, -0.018]} rotation={[-0.45, 0, 0]}>
+          <coneGeometry args={[0.036, 0.06, 8]} />
+          <meshStandardMaterial color={theme.foliageMid} emissive={theme.foliageMid} emissiveIntensity={0.3} />
+        </mesh>
+        {/* 轻举的暖金星光提灯 */}
+        <group ref={lanternArmRef} position={[0.068, 0.185, 0.045]}>
+          <mesh position={[0, -0.03, 0]}>
+            <cylinderGeometry args={[0.004, 0.004, 0.06, 5]} />
+            <meshBasicMaterial color="#FFE29C" />
+          </mesh>
+          <mesh position={[0, -0.062, 0]}>
+            <sphereGeometry args={[0.022, 8, 6]} />
+            <meshBasicMaterial color={new THREE.Color('#FFF3C4').multiplyScalar(2.2)} toneMapped={false} />
+          </mesh>
+          <mesh ref={lanternGlowRef} position={[0, -0.062, 0]}>
+            <sphereGeometry args={[0.052, 8, 6]} />
+            <meshBasicMaterial
+              color="#FFC870"
+              transparent
+              opacity={0.36}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+        </group>
+        {/* 脚下暖金提灯微光光晕 */}
+        <mesh position={[0.04, 0.006, 0.03]} rotation={[-Math.PI / 2, 0, 0]}>
+          <circleGeometry args={[0.26, 18]} />
+          <meshBasicMaterial
+            color="#FFD58A"
+            transparent
+            opacity={0.22}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+      </group>
+
+      {/* 外围广场一圈隐约微缩暗雪松林（不到巨树 1/12 高度，把圣诞树衬托如通天神树！） */}
+      <instancedMesh
+        ref={lowerPineRef}
+        args={[lowerGeo, pineDarkMat, MINI_PINE_COUNT]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={upperPineRef}
+        args={[upperGeo, pineDarkMat, MINI_PINE_COUNT]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={capPineRef}
+        args={[capGeo, pineFrostMat, MINI_PINE_COUNT]}
+        frustumCulled={false}
+      />
+    </group>
+  );
+}
+
 export default function TreeBackdropWorld({
   elapsedRef,
   themeId,
@@ -740,6 +962,11 @@ export default function TreeBackdropWorld({
         rippleToken={rippleToken}
       />
       <SkyMeteors fireworkToken={fireworkToken} themeId={themeId} />
+      <PlazaScaleAnchors
+        elapsedRef={elapsedRef}
+        themeId={themeId}
+        scatterRef={scatterRef}
+      />
       <BaseStarlightTrain
         elapsedRef={elapsedRef}
         themeId={themeId}

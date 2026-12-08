@@ -527,7 +527,7 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
       >
         <color attach="background" args={[isTreeTheater ? treeBg : '#060814']} />
         {isTreeTheater ? (
-          <fogExp2 attach="fog" args={[treeBg, 0.017]} />
+          <fogExp2 attach="fog" args={[treeBg, 0.011]} />
         ) : (
           <fog attach="fog" args={['#0A1026', 52, 104]} />
         )}
