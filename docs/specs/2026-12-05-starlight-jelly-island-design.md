@@ -21,10 +21,13 @@
   - **原因**: 直接覆盖 BFS 寻路、旋转桥阻断、密信时间与暗号解锁、状态持久化与配置契约校验。
 
 ### 1.2 资产与分期交付决策
-- **零外部建模文件**: 严禁依赖外部 `.glb`/`.gltf` 模型或外部纹理图片；所有岛屿、木屋、萌宠、圣诞树、旅人、烟花、果冻海均通过 Three.js 基础几何体组合、细分曲面顶点着色与自定义 GLSL Shader 实现，确保无网络跨域/404 风险。
-- **两段式交付**:
-  1. **Look-Dev 视觉底座阶段**（对应计划 `T-01`–`T-06`、`T-07`）：优先交付可运行的「果冻海 + 4 座精雕群岛 + 粒子圣诞树 + 提灯小人寻路 + 旋转水晶桥」3D 预览舞台；
-  2. **彩蛋与交互完善阶段**（对应计划 `T-08`–`T-11`）：在 3D 质感达标后接入全部 7 大交互弹窗、Web Audio 八音盒、海报导出与真机适配验收。
+- **资产与媒体混合策略**:
+  - **手办级 `.glb` + 程序化无缝降级**：允许并通过 `ModelSlot` 统一加载 `public/models/*.glb`（Draco 压缩，单模型 `<= 800KB`）以突破纯几何体建模上限；当某个 `.glb` 尚未放入或加载失败时，自动平滑回退到精雕程序化几何体，保证任何时刻页面零白屏。
+  - **Remotion 短片 + AI 视觉素材**：通过独立 `video/` Remotion 工程复用 `src/config/giftConfig.ts` 数据，渲染高清 MP4 彩蛋短片至 `public/videos/`；同时允许调用 AI 图片/视频生成模型产出拍立得插画底图、纪念明信片背景或贴图素材（存入 `public/assets/`，缺失时回退 CSS/Canvas 渲染）。
+- **分期交付**:
+  1. **Look-Dev 视觉底座阶段**（`T-01`–`T-06`，已完成）：基础果冻海盒、三层群岛结构与多层视角切换；
+  2. **Look-Dev v3 视觉精修与活体升级阶段**（`T-12`–`T-15`）：1:1 移植 `island-jelly` 实时物理波动果冻海、FBM 极光、六角冰晶雪花、`ModelSlot` `.glb` 手办管线、灵动主角跟班与三层隐藏彩蛋；
+  3. **完整地标、Remotion 短片与交付阶段**（`T-07`–`T-11`、`T-16`）：接入 4,500 粒子圣诞树、其余六大地标、Remotion 专属视频、八音盒合成器、全量移动端验收与最终个人素材替换。
 
 ---
 
@@ -50,14 +53,18 @@
 1. **连续海床与岛丘网格 (`TerrainMesh`)**：
    - 将四座岛屿与海底坡面统一采样为连续极坐标高细分网格（`RINGS >= 100, SEGS >= 200`），通过地形高度图 `DataTexture (uTerrain)` 供水面与焦散读取水深 `depth = uWaterLevel - groundY`。
    - 开启 `castShadow` 与 `receiveShadow`（`PCFSoftShadowMap` 2048×2048），配合程序化生成的 `PMREMGenerator` 环境反射贴图（`scene.environment`），赋予水面与雪坡高光反射。
-2. **真透明顶面果冻海 (`NearSea` Shader)**：
+2. **真透明顶面果冻海 (`NearSea` Shader + `seaSim` 实时波动方程)**：
+   - **1:1 复刻 `island-jelly` 物理高度场 (`seaSim`)**：在 CPU 维护 `160×160` 2D 浅水波动方程缓冲（`h`, `hNext`, `v: Float32Array`），每帧阻尼求解并上传 `DataTexture (uHeight)`；支持**手指/鼠标在海面直接拖曳搅动真实 Q 弹水波**，波浪遇岛岸与圆角玻璃壁真实反射叠加，并惊散附近水底光鱼与水母；
    - **水深透明度**：`alpha` 随水深从浅水 `0.10` 渐变为深水 `0.44`（叠加菲涅尔反射提升边缘至 `0.85`），直接透视水下的冰雪海床与海底生态；
    - **玻璃高光与天空反射**：采用 `F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0)` 混合天空反射，叠加 `pow(max(dot(N, H), 0.0), 260.0) * 2.4` 锐利果冻镜面高光与细腻岸线泡沫噪声；
-   - **动态交互**：叠加波纹扩散动画（`uRippleOrigin` / `uRippleTime`）与 `uAtmosphereMix` 双模式色调平滑渐变。
+   - **双模式过渡**：支持 `uAtmosphereMix` 在圣诞冰青与跨年粉金间平滑渐变。
 3. **海床焦散与水柱侧壁 (`Caustics` + `WaterWall` + `BlockRim`)**：
    - **水下焦散**：贴合水下海床坡面的 `AdditiveBlending` 动态焦散光网；
    - **立体水柱侧壁 (`WaterWall`)**：沿圆角方形外框向下贴合海床高度的半透明水体立面，直接展示“果冻厚度切面”；
    - **上下玻璃亮边 (`BlockRim`)**：`ExtrudeGeometry` 圆角框配合 `MeshPhysicalMaterial`（`clearcoat: 1, roughness: 0.16, transparent: true`），形成标志性的果冻切块轮廓。
+4. **高精度极光与六角冰晶雪花契约**：
+   - **极光 (`AuroraSky`)**：废弃单调正弦条纹，改用**多层域扭曲 FBM（Domain-Warped FBM）垂直光幕 Shader** + 柔和弯月 + 银河繁星背景；
+   - **雪花 (`SnowParticles`)**：通过离屏 Canvas 程序化绘制 **4 种高清六角冰晶雪花精灵贴图**（`CanvasTexture`），结合 3D 慢速自转、景深大小层次与微闪高光，禁止退化为单调圆形白点。
 
 ### 2.3 三层立体空间架构与精雕微缩建模
 场景沿垂直方向明确划分为 **上、中、下三层**，确保任何俯仰角度都有可观赏的立体纵深：
@@ -145,11 +152,26 @@ export interface PathNode {
 | :--- | :--- | :--- |
 | `postbox` | 红金雪帽邮筒 + 顶部脉冲未读灯 | `PostboxLettersModal`：展示普通总结信 + 带时间/暗号双重解锁的跨年密信 |
 | `tree` | 双螺旋 4,500 粒子树 + 实例化挂饰球 + 3D 拍立得照片星环；靠近触发粒子引力波纹；长按树顶大星触发“星云炸裂 → 重聚成树” | `TreeQuotesModal`：展示挂饰金句气泡、开关 3D 环绕照片星环、触发星云变身 |
-| `cabin` | 圆润雪顶木屋 + 暖橘窗口 + 烟囱烟圈 + 晃动彩灯串 | `CabinMemoriesModal`：黑胶唱片机（切歌并驱动全岛粒子随 `audioLevel` 律动）+ 可翻面拍立得卡 + 语音波形播放器 |
+| `cabin` | 圆润雪顶木屋 + 暖橘窗口 + 烟囱烟圈（点击烟囱追加爱心烟圈）+ 晃动彩灯串 | `CabinMemoriesModal`：黑胶唱片机（切歌并驱动全岛粒子随 `audioLevel` 律动）+ **Remotion 友情年度高光放映机**（支持保存 MP4）+ 可翻面拍立得卡 + 语音波形播放器 |
 | `gacha` | 玻璃折射穹顶 + 内部弹跳彩色扭蛋球 | `GachaFortuneModal`：手机摇一摇（iOS 授权 + 按钮兜底）抽 2027 运势签 + `html-to-image` 导出 PNG 海报 |
-| `pet` | 程序化 Q 版猫/柴犬 + 冒热气粉色奶茶杯 + 迷你行星；点击跳跃并冒出 3D 爱心音符 | `PetCouponsModal`：好友专属实体兑换券卡包，支持盖章核销动画与持久化 |
-| `lake` | 果冻海东岸栈道 + 暖光纸灯笼 + 踏岸冰晶涟漪；新放飞愿望实时生成上升 3D 孔明灯 | `LakeWishModal`：输入 2027 愿望放飞并持久化至本地，下次打开仍漂浮于夜空 |
-| `observatory` | 可旋转水晶星桥 + 3D 发光 `2027` 倒计时拱门 + 点击天空发射 3D 粒子烟花 | `ObservatoryHud`：实时倒计时 + 提前体验零点开关 + 点屏放烟花与 `HAPPY 2027` 文字烟花 |
+| `pet` | 程序化/手办 `.glb` Q 版猫/柴犬 + 冒热气粉色奶茶杯 + 迷你行星；点击跳跃并冒出 3D 爱心音符 | `PetCouponsModal`：好友专属实体兑换券卡包，支持盖章核销动画与持久化 |
+| `lake` | 果冻海东岸栈道 + 暖光纸灯笼 + 漂浮发光小纸船；新放飞愿望实时生成上升 3D 孔明灯 | `LakeWishModal`：输入 2027 愿望放飞并持久化至本地，下次打开仍漂浮于夜空 |
+| `observatory` | 可旋转水晶星桥 + 3D 发光 `2027` 倒计时拱门 + 点击天空发射 3D 粒子烟花 | `ObservatoryHud`：实时倒计时 + 提前体验零点开关 + 点屏放烟花与 `HAPPY 2027` 文字烟花 + **Remotion 跨年片尾彩蛋短片触发** |
+
+### 4.1 角色生命力、全岛微互动与三层隐藏彩蛋契约
+1. **灵动主角与雪精灵跟班 (`Traveler`)**：
+   - 主角身旁伴随一只悬浮绕飞的**发光小雪精灵/星团跟班**；
+   - 静止 `>= 3s` 后自动进入待机动作（左右张望、轻晃灯笼、周期性呼出柔和白气粒子）；
+   - 点击主角自身弹出随机搞笑友情吐槽气泡（数据源 `giftConfig.travelerQuips`）。
+2. **全岛可戳微互动**：
+   - 拖曳果冻海面掀波浪时，距离波源 `< 4.0` 的海底光鱼与发光水母加速四散避让；
+   - 点击任意雪松触发树冠弹性抖动并飘落雪粉粒子；
+   - 点击木屋烟囱额外喷出 3 个爱心/星形发光烟圈。
+3. **三层立体隐藏寻宝与开场/集章仪式**：
+   - **入场运镜**：首次进入执行 `2.0s` 俯冲展开魔盒入场动画；
+   - **中层海底隐藏彩蛋（`hiddenBottle`）**：在东岸海底珊瑚旁放置一只发光漂流瓶，切至「🫧 透视海底」点击可解锁隐藏冷笑话/隐藏免单奶茶券（持久化键 `starlight_island_bottle_v1`）；
+   - **下层晶洞星核气象开关（`weatherCore`）**：切至「🔮 晶洞底座」点击中心旋转星核，在 `'normal' | 'aurora_burst' | 'meteor_shower'` 三种全岛天象特效间循环切换；
+   - **集章纪念明信片**：探索完 7 大地标 + 1 枚海底漂流瓶后解锁可导出的**「2027 登岛纪念明信片」**。
 
 ---
 
@@ -223,6 +245,16 @@ export interface GiftConfig {
     };
   };
   seedWishes: Array<{ id: string; author: string; text: string; color: string }>;
+  travelerQuips: string[];
+  hiddenBottle: {
+    title: string;
+    message: string;
+    bonusCouponTitle: string;
+  };
+  videos: {
+    memoriesUrl: string; // 默认 "/videos/memories-2026.mp4"
+    finaleUrl: string;   // 默认 "/videos/finale-2027.mp4"
+  };
 }
 ```
 
@@ -240,7 +272,9 @@ export interface GiftConfig {
   - `'AUDIO_BLOCKED'`：浏览器自动播放受限，保留点击解锁浮标，不抛未捕获 Promise 异常；
   - `'MOTION_DENIED'`：iOS `DeviceMotionEvent` 权限被拒或无陀螺仪，隐藏摇一摇提示并保留点击抽奖；
   - `'SECRET_EMPTY' | 'SECRET_MISMATCH'`：密信暗号校验提示；
-  - `'EXPORT_FAILED'`：海报 PNG 导出异常时提示长按卡片截图兜底。
+  - `'EXPORT_FAILED'`：海报 PNG 导出异常时提示长按卡片截图兜底；
+  - `'MODEL_LOAD_FAILED'`：`.glb` 模型加载失败时静默回退程序化模型并记录诊断码；
+  - `'VIDEO_LOAD_FAILED'`：Remotion MP4 短片未生成或播放失败时自动切换为同款动态 Canvas/CSS 幻灯片放映兜底。
 
 ---
 
@@ -250,3 +284,45 @@ export interface GiftConfig {
 2. **渲染性能**: `<Canvas dpr={[1, 2]} gl={{ antialias: true, powerPreference: 'high-performance' }}>`，雪松林/雪花/挂饰使用 `InstancedMesh` 或单 Buffer `Points`。
 3. **音频策略**: 页面初始化禁止自动创建发声上下文；首次点击浮标「🎵 开启冬日八音盒」或触碰树顶星星后初始化 `AudioContext`；若配置中的 `audioUrl` 加载失败（404/跨域），自动静默切换至内置 Web Audio 合成旋律。
 4. **WebGL 降级兜底**: `WinterIslandCanvas` 外层包裹 React `ErrorBoundary` 并监听 `webglcontextlost` 事件；异常时展示带有 7 大地标直达按钮的毛玻璃卡片视图，保证任何手机都能阅读信件、抽签和看回忆。
+
+---
+
+## §7 外部 3D 模型管线与 Remotion 视频 / AI 视觉素材契约
+
+### 7.1 `.glb` 手办模型清单与 `ModelSlot` 契约 (`src/config/modelManifest.ts`)
+所有外部 3D 模型存放于 `public/models/`，经 Draco 压缩后单文件体积 `<= 800KB`，并在 `src/config/modelManifest.ts` 中统一声明：
+```ts
+export type ModelSlotId =
+  | 'traveler'
+  | 'cabin'
+  | 'pet'
+  | 'gacha'
+  | 'postbox'
+  | 'pine';
+
+export interface ModelAssetSpec {
+  id: ModelSlotId;
+  url: string;           // 如 "/models/traveler.glb"
+  targetHeight: number;  // 自动按包围盒归一化到的世界高度
+  yOffset: number;       // 脚底贴地偏移微调
+  rotationY: number;     // 初始朝向修正（弧度）
+  castShadow: boolean;
+  receiveShadow: boolean;
+}
+```
+- `<ModelSlot id={...} fallback={<ProceduralFallback />} />`：通过 React `Suspense` + 独立局部 `ErrorBoundary` 异步探测并加载 `useGLTF(spec.url)`；加载后自动遍历网格启用阴影、匹配环境反射强度并按 `targetHeight` 归一化缩放。若文件不存在或抛出异常，触发 `'MODEL_LOAD_FAILED'` 诊断并零闪烁回退 `fallback`。
+- 手办风格统一标准及 AI 3D 提示词台账见 [Q-002](../questions.md#q-002)。
+
+### 7.2 Remotion 独立短片工程契约 (`video/`)
+在仓库内设立独立子工程 `video/`（`remotion` + `@remotion/cli` + React 18），直接读取 `src/config/giftConfig.ts` 里的昵称、拍立得文案、回忆金句与运势数据，注册两个 1080×1920（9:16 手机竖屏，30fps）合成 Composition：
+1. **`Memories2026`**（`450` 帧 / `15s`）→ 渲染输出至 `public/videos/memories-2026.mp4`：
+   - 拍立得卡片入场弹性动画、暖雪前景粒子、年度友情金句节奏卡点与柔和渐变背景，挂载于 `🏡 暖炉木屋` 放映机中并支持一键下载。
+2. **`Finale2027`**（`360` 帧 / `12s`）→ 渲染输出至 `public/videos/finale-2027.mp4`：
+   - `3-2-1` 跨年星光倒数、绽放烟花粒子层、`HAPPY 2027 · 致 {nickname}` 片尾贺卡，挂载于 `🎆 跨年星穹台` 零点盛典触发。
+- 视频文件均使用 H.264 (`yuv420p`) 编码且附带 `playsInline`、`muted` 默认属性，确保 iOS Safari 与微信内置浏览器内联丝滑播放；若浏览器或资源缺失，自动降级为内置 Framer Motion 幻灯片演出。
+
+### 7.3 AI 图片 / 视频生成模型素材槽位契约 (`public/assets/`)
+允许调用 AI 图片或视频生成模型为以下 3 处生成高质感定制素材（若后端生成服务暂不可用或素材未放入，自动使用高质量程序化 Canvas/SVG 兜底）：
+- `public/assets/memories/*.png`：拍立得回忆插画卡片底图（对应 `giftConfig.memories[].imageUrl`）；
+- `public/assets/postcard-bg.png`：2027 登岛纪念明信片与运势签海报背景纹理；
+- `public/assets/sky-backdrop.png`：可选静态星云/远景辅助贴图。
