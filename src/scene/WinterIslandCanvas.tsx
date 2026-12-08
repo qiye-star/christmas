@@ -474,6 +474,7 @@ function WeatherEffects() {
 
 export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void }) {
   const [fatal, setFatal] = useState(() => !isWebGLAvailable());
+  const activeScene = useIslandStore((state) => state.activeScene);
   const initialCameraPos = useMemo(
     () => (useIslandStore.getState().introDone ? OVERVIEW_PRESET.cameraPos : INTRO_START_CAMERA_POS),
     [],
@@ -497,6 +498,7 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
   return (
     <CanvasErrorBoundary onError={handleFatal}>
       <Canvas
+        frameloop={activeScene ? 'demand' : 'always'}
         dpr={[1, 2]}
         shadows="soft"
         gl={{ antialias: true, powerPreference: 'high-performance' }}
@@ -505,7 +507,7 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
           gl.toneMappingExposure = 0.95;
           gl.shadowMap.type = THREE.PCFSoftShadowMap;
         }}
-        className="h-full w-full"
+        className={`h-full w-full ${activeScene !== null ? 'pointer-events-none' : ''}`}
       >
         <color attach="background" args={['#060814']} />
         <fog attach="fog" args={['#0A1026', 52, 104]} />

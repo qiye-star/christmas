@@ -78,6 +78,13 @@ export type WeatherMode = 'normal' | 'aurora_burst' | 'meteor_shower';
 /** §3.3 三层视角快捷切换：全景 / 透视海底 / 晶洞底座。 */
 export type CameraLayerPreset = 'overview' | 'underwater' | 'underside';
 
+export interface TreeQuote {
+  id: string;
+  tag: string;
+  text: string;
+  color: string;
+}
+
 /** 运行时非持久化寻路状态；五个 localStorage 键完全不受影响。 */
 export interface IslandRuntimeState {
   currentNodeId: NodeId;
@@ -99,6 +106,18 @@ export interface IslandRuntimeState {
   navigationNotice: string | null;
   /** 「回到全景」信号计数：CameraRig 监听其变化后平滑飞回默认机位。 */
   overviewSignal: number;
+  /** 实时音频能量（0..1，由 T-09 八音盒/播放机更新，驱动粒子律动）。 */
+  audioLevel: number;
+  /** 圣诞树「星云炸裂 → 重组」触发信号。 */
+  treeNebulaSignal: number;
+  /** 3D 环绕拍立得照片星环显示开关。 */
+  polaroidRingVisible: boolean;
+  /** 当前展示的圣诞树挂饰金句气泡。 */
+  activeTreeQuote: TreeQuote | null;
+  /** 当前全屏独立剧场（null 表示处于 3D 果冻海大地图 Hub）。 */
+  activeScene: LandmarkId | null;
+  /** Hub -> 全屏剧场星光转场遮罩状态。 */
+  sceneTransitioning: boolean;
 }
 
 /** 断桥引导文案（spec §3.2）。 */
@@ -152,6 +171,14 @@ export interface IslandState extends PersistedIslandState, IslandRuntimeState {
   clearTravelerQuip: () => void;
   returnToOverview: () => void;
   dismissNavigationNotice: () => void;
+  setAudioLevel: (level: number) => void;
+  triggerTreeNebulaBurst: () => void;
+  togglePolaroidRing: () => void;
+  showTreeQuote: (quoteId?: string) => void;
+  clearTreeQuote: () => void;
+  enterScene: (landmark: LandmarkId) => void;
+  exitScene: () => void;
+  setSceneTransitioning: (transitioning: boolean) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -344,6 +371,12 @@ const initialRuntime: IslandRuntimeState = {
   travelerQuip: null,
   navigationNotice: null,
   overviewSignal: 0,
+  audioLevel: 0,
+  treeNebulaSignal: 0,
+  polaroidRingVisible: true,
+  activeTreeQuote: null,
+  activeScene: null,
+  sceneTransitioning: false,
 };
 
 export const useIslandStore = create<IslandState>((set, get) => ({
@@ -595,6 +628,74 @@ export const useIslandStore = create<IslandState>((set, get) => ({
 
   dismissNavigationNotice: () => {
     set({ navigationNotice: null });
+  },
+
+  setAudioLevel: (level) => {
+    const clamped = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0;
+    set({ audioLevel: clamped });
+  },
+
+  triggerTreeNebulaBurst: () => {
+    set((state) => ({
+      treeNebulaSignal: state.treeNebulaSignal + 1,
+      introDone: true,
+    }));
+  },
+
+  togglePolaroidRing: () => {
+    set((state) => ({
+      polaroidRingVisible: !state.polaroidRingVisible,
+      introDone: true,
+    }));
+  },
+
+  showTreeQuote: (quoteId) => {
+    const quotes = giftConfig.treeQuotes;
+    if (quotes.length === 0) {
+      return;
+    }
+    if (quoteId !== undefined) {
+      const matched = quotes.find((item) => item.id === quoteId);
+      if (matched) {
+        set({ activeTreeQuote: { ...matched }, introDone: true });
+      }
+      return;
+    }
+    const currentId = get().activeTreeQuote?.id;
+    const candidates = quotes.length > 1 ? quotes.filter((item) => item.id !== currentId) : quotes;
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    set({ activeTreeQuote: { ...picked }, introDone: true });
+  },
+
+  clearTreeQuote: () => {
+    set({ activeTreeQuote: null });
+  },
+
+  enterScene: (landmark) => {
+    get().markVisited(landmark);
+    set({
+      activeScene: landmark,
+      sceneTransitioning: false,
+      activeModal: null,
+      navigationNotice: null,
+      introDone: true,
+    });
+  },
+
+  exitScene: () => {
+    set((state) => ({
+      activeScene: null,
+      sceneTransitioning: false,
+      activeModal: null,
+      focusedLandmark: null,
+      cameraLayer: 'overview',
+      overviewSignal: state.overviewSignal + 1,
+      introDone: true,
+    }));
+  },
+
+  setSceneTransitioning: (transitioning) => {
+    set({ sceneTransitioning: transitioning });
   },
 
   resetAll: () => {

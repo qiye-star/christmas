@@ -289,11 +289,11 @@ export function createTerrainUniforms(terrain: THREE.DataTexture) {
 
 const SNOW = new THREE.Color('#F2F7FC');
 const SNOW_SHADE = new THREE.Color('#D7E8F6');
-const WET_ICE = new THREE.Color('#C4DFEC');
-const ICE_REEF = new THREE.Color('#5AA8C8');
-const DEEP_BLUE = new THREE.Color('#1D4472');
-const STAR_SAND = new THREE.Color('#8ED9E8');
-const ROCK_BLUE = new THREE.Color('#496985');
+const WET_ICE = new THREE.Color('#CBE9F2'); // pearl ice-sand
+const ICE_REEF = new THREE.Color('#58A8C2'); // luminous aqua reef
+const DEEP_BLUE = new THREE.Color('#194468'); // clear deep cobalt
+const STAR_SAND = new THREE.Color('#9AE9F5');
+const ROCK_BLUE = new THREE.Color('#4B6D8C');
 
 const colorScratch = new THREE.Color();
 
@@ -306,12 +306,12 @@ function terrainColorAt(
   const shimmer = 0.5 + 0.5 * Math.sin(angle * 9 + height * 4.1);
   if (height < WATER_LEVEL) {
     const depth = WATER_LEVEL - height;
-    if (depth < 0.55) {
-      out.copy(WET_ICE).lerp(ICE_REEF, smoothstep(0, 0.55, depth));
-    } else if (depth < 2.1) {
-      out.copy(ICE_REEF).lerp(DEEP_BLUE, smoothstep(0.55, 2.1, depth));
+    if (depth < 0.65) {
+      out.copy(WET_ICE).lerp(ICE_REEF, smoothstep(0, 0.65, depth));
+    } else if (depth < 2.25) {
+      out.copy(ICE_REEF).lerp(DEEP_BLUE, smoothstep(0.65, 2.25, depth));
     } else {
-      out.copy(DEEP_BLUE).lerp(STAR_SAND, 0.18 + shimmer * 0.14);
+      out.copy(DEEP_BLUE).lerp(STAR_SAND, 0.16 + shimmer * 0.16);
     }
   } else {
     const shore = 1 - smoothstep(WATER_LEVEL, WATER_LEVEL + 0.5, height);
@@ -321,7 +321,7 @@ function terrainColorAt(
     }
     out.lerp(SNOW_SHADE, shimmer * 0.12);
   }
-  out.multiplyScalar(0.96 + shimmer * 0.06);
+  out.multiplyScalar(0.98 + shimmer * 0.06);
 }
 
 /**
@@ -442,3 +442,156 @@ export function createCurtainGeometry(options: CurtainOptions): THREE.BufferGeom
   geometry.computeBoundingSphere();
   return geometry;
 }
+
+/* ------------------------------------------------------------------ */
+/* 岸线与栈道木桩拍岸水花锚点（20–24 个）                                 */
+/* ------------------------------------------------------------------ */
+
+export interface ShoreSplashPoint {
+  x: number;
+  z: number;
+  nx: number;
+  nz: number;
+}
+
+function terrainSeaNormalAt(x: number, z: number): { nx: number; nz: number } {
+  const radius = 0.26;
+  let gx = 0;
+  let gz = 0;
+  for (let k = 0; k < 8; k += 1) {
+    const angle = (k / 8) * Math.PI * 2;
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
+    const h = terrainHeightAt(x + dx * radius, z + dz * radius);
+    gx -= h * dx;
+    gz -= h * dz;
+  }
+  const length = Math.hypot(gx, gz) || 1;
+  return { nx: gx / length, nz: gz / length };
+}
+
+function collectMoundShoreCandidates(mound: IslandMound): ShoreSplashPoint[] {
+  const candidates: ShoreSplashPoint[] = [];
+  const rays = 36;
+  const maxR = Math.max(mound.stretchX, mound.stretchZ) * (mound.outer + 1.4);
+
+  for (let i = 0; i < rays; i += 1) {
+    const angle = (i / rays) * Math.PI * 2;
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
+
+    let prevR = 1.2;
+    let prevH = terrainHeightAt(mound.centerX + dx * prevR, mound.centerZ + dz * prevR);
+    let hitR = -1;
+
+    for (let r = 1.45; r <= maxR; r += 0.22) {
+      const h = terrainHeightAt(mound.centerX + dx * r, mound.centerZ + dz * r);
+      if (prevH >= WATER_LEVEL && h < WATER_LEVEL) {
+        let lo = prevR;
+        let hi = r;
+        for (let step = 0; step < 12; step += 1) {
+          const mid = (lo + hi) * 0.5;
+          const midH = terrainHeightAt(mound.centerX + dx * mid, mound.centerZ + dz * mid);
+          if (midH >= WATER_LEVEL) {
+            lo = mid;
+          } else {
+            hi = mid;
+          }
+        }
+        hitR = (lo + hi) * 0.5;
+        break;
+      }
+      prevR = r;
+      prevH = h;
+    }
+
+    if (hitR < 0) {
+      continue;
+    }
+
+    const x = mound.centerX + dx * hitR;
+    const z = mound.centerZ + dz * hitR;
+    if (blockSDF(x, z, 0.55) >= 0) {
+      continue;
+    }
+
+    const { nx, nz } = terrainSeaNormalAt(x, z);
+    // 确保内侧 (-n) 确实是岛岸雪坡，外侧 (+n) 确实进入开阔海水
+    if (
+      terrainHeightAt(x - nx * 0.28, z - nz * 0.28) < WATER_LEVEL - 0.05 ||
+      terrainHeightAt(x + nx * 0.38, z + nz * 0.38) >= WATER_LEVEL - 0.05
+    ) {
+      continue;
+    }
+    candidates.push({ x: x + nx * 0.1, z: z + nz * 0.1, nx, nz });
+  }
+
+  return candidates;
+}
+
+const PIER_SPLASH_CANDIDATES: ReadonlyArray<ShoreSplashPoint> = [
+  { x: 9.7, z: -0.58, nx: 0.28, nz: 0.96 },
+  { x: 10.6, z: -1.92, nx: 0.36, nz: -0.93 },
+  { x: 11.48, z: -1.18, nx: 0.98, nz: 0.19 },
+  { x: 8.15, z: 2.38, nx: 0.88, nz: -0.47 },
+];
+
+function computeShoreSplashPoints(): ShoreSplashPoint[] {
+  const TARGET_TOTAL = 22;
+  const selected: ShoreSplashPoint[] = [];
+
+  const minDistanceToSelected = (x: number, z: number): number => {
+    if (selected.length === 0) return Infinity;
+    let best = Infinity;
+    for (const item of selected) {
+      const d = Math.hypot(item.x - x, item.z - z);
+      if (d < best) best = d;
+    }
+    return best;
+  };
+
+  // 先纳入栈道木桩与东岸码头旁的水花点
+  for (const pier of PIER_SPLASH_CANDIDATES) {
+    if (
+      blockSDF(pier.x, pier.z, 0.55) < 0 &&
+      terrainHeightAt(pier.x, pier.z) < WATER_LEVEL - 0.04 &&
+      minDistanceToSelected(pier.x, pier.z) >= 1.15
+    ) {
+      const len = Math.hypot(pier.nx, pier.nz) || 1;
+      selected.push({
+        x: pier.x,
+        z: pier.z,
+        nx: pier.nx / len,
+        nz: pier.nz / len,
+      });
+    }
+  }
+
+  // 汇总全部岛丘有效岸线候选点，按最远点采样均布选足 22 个锚点
+  const pool: ShoreSplashPoint[] = [];
+  for (const mound of MOUNDS) {
+    pool.push(...collectMoundShoreCandidates(mound));
+  }
+
+  while (selected.length < TARGET_TOTAL && pool.length > 0) {
+    let bestIdx = -1;
+    let bestDist = -1;
+    for (let i = 0; i < pool.length; i += 1) {
+      const candidate = pool[i];
+      const d = minDistanceToSelected(candidate.x, candidate.z);
+      if (d > bestDist) {
+        bestDist = d;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx < 0 || bestDist < 0.7) {
+      break;
+    }
+    selected.push(pool[bestIdx]);
+    pool.splice(bestIdx, 1);
+  }
+
+  return selected;
+}
+
+export const SHORE_SPLASH_POINTS: ReadonlyArray<ShoreSplashPoint> = computeShoreSplashPoints();

@@ -5,7 +5,7 @@
  * 底部横向地标导航、断桥中文引导浮条与抵达地标后的轻量预览卡。
  */
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Compass,
@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { giftConfig } from '../config/giftConfig';
 import { LANDMARK_META, LANDMARK_ORDER } from '../config/landmarkMeta';
+import { unlockTreeAudio } from '../audio/treeChime';
 import { useIslandStore } from '../state/useIslandStore';
 import type { CameraLayerPreset, WeatherMode } from '../state/useIslandStore';
 
@@ -87,6 +88,14 @@ export default function LookDevHud() {
   const clearTravelerQuip = useIslandStore((state) => state.clearTravelerQuip);
   const activeModal = useIslandStore((state) => state.activeModal);
   const closeLandmarkModal = useIslandStore((state) => state.closeLandmarkModal);
+  const activeScene = useIslandStore((state) => state.activeScene);
+  const enterScene = useIslandStore((state) => state.enterScene);
+  const setSceneTransitioning = useIslandStore((state) => state.setSceneTransitioning);
+  const currentNodeId = useIslandStore((state) => state.currentNodeId);
+  const activeTreeQuote = useIslandStore((state) => state.activeTreeQuote);
+  const clearTreeQuote = useIslandStore((state) => state.clearTreeQuote);
+
+  const wasWalkingToTreeRef = useRef(false);
 
   const activeMeta = activeModal ? LANDMARK_META[activeModal] : null;
   const targetMeta = targetNodeId ? LANDMARK_META[targetNodeId] : null;
@@ -117,8 +126,68 @@ export default function LookDevHud() {
     };
   }, [travelerQuip, clearTravelerQuip]);
 
+  useEffect(() => {
+    if (!activeTreeQuote) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      clearTreeQuote();
+    }, 5000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [activeTreeQuote, clearTreeQuote]);
+
+  useEffect(() => {
+    if (isWalking) {
+      wasWalkingToTreeRef.current = targetNodeId === 'tree';
+      return;
+    }
+
+    if (
+      wasWalkingToTreeRef.current &&
+      activeScene === null &&
+      activeModal === 'tree' &&
+      currentNodeId === 'tree'
+    ) {
+      const diveTimer = window.setTimeout(() => {
+        setSceneTransitioning(true);
+      }, 480);
+      const enterTimer = window.setTimeout(() => {
+        wasWalkingToTreeRef.current = false;
+        enterScene('tree');
+      }, 720);
+
+      return () => {
+        window.clearTimeout(diveTimer);
+        window.clearTimeout(enterTimer);
+        setSceneTransitioning(false);
+      };
+    }
+
+    if (activeModal !== 'tree') {
+      wasWalkingToTreeRef.current = false;
+    }
+    return undefined;
+  }, [
+    isWalking,
+    targetNodeId,
+    currentNodeId,
+    activeModal,
+    activeScene,
+    enterScene,
+    setSceneTransitioning,
+  ]);
+
+  const hubHidden = activeScene !== null;
+
   return (
-    <>
+    <div
+      aria-hidden={hubHidden}
+      className={`pointer-events-none absolute inset-0 z-20 transition-opacity duration-300 ${
+        hubHidden ? 'opacity-0 [&_*]:!pointer-events-none' : 'opacity-100'
+      }`}
+    >
       <header
         className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-center px-3"
         style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.7rem)' }}
@@ -329,6 +398,47 @@ export default function LookDevHud() {
         </AnimatePresence>
 
         <AnimatePresence>
+          {activeTreeQuote ? (
+            <motion.div
+              key={activeTreeQuote.id}
+              initial={{ opacity: 0, y: 12, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 26 }}
+              className="pointer-events-auto relative max-w-sm rounded-2xl border bg-[#0A1328]/86 px-3.5 py-2 text-[0.72rem] leading-5 text-slate-100 backdrop-blur-2xl"
+              style={{
+                borderColor: `${activeTreeQuote.color}66`,
+                boxShadow: `0 14px 36px rgba(0,0,0,0.48), 0 0 26px ${activeTreeQuote.color}28`,
+              }}
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  className="shrink-0 rounded-full border px-2 py-0.5 text-[0.6rem] font-semibold tracking-wider"
+                  style={{
+                    color: activeTreeQuote.color,
+                    borderColor: `${activeTreeQuote.color}55`,
+                    backgroundColor: `${activeTreeQuote.color}1C`,
+                  }}
+                >
+                  {activeTreeQuote.tag}
+                </span>
+                <p className="min-w-0 flex-1 text-[0.73rem] text-white/95">
+                  {activeTreeQuote.text}
+                </p>
+                <button
+                  type="button"
+                  onClick={clearTreeQuote}
+                  aria-label="关闭挂饰金句气泡"
+                  className="shrink-0 rounded-full p-0.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {activeMeta ? (
             <motion.div
               key={activeMeta.id}
@@ -374,6 +484,22 @@ export default function LookDevHud() {
                   <Star className="h-3 w-3" /> +1 探索
                 </span>
               </div>
+
+              {activeModal === 'tree' ? (
+                <div className="mt-3 border-t border-white/10 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      wasWalkingToTreeRef.current = false;
+                      unlockTreeAudio();
+                      enterScene('tree');
+                    }}
+                    className="flex w-full items-center justify-center gap-2 rounded-full border border-[#4FFFB0]/50 bg-gradient-to-r from-[#1A6B54]/85 via-[#28966E]/85 to-[#D69D38]/80 px-4 py-2 text-[0.76rem] font-semibold tracking-wide text-white shadow-[0_0_24px_rgba(79,255,176,0.32),0_0_16px_rgba(255,216,117,0.22)] transition hover:brightness-110 active:scale-[0.98]"
+                  >
+                    ✨ 全屏进入圣诞树剧场
+                  </button>
+                </div>
+              ) : null}
             </motion.div>
           ) : null}
         </AnimatePresence>
@@ -400,7 +526,12 @@ export default function LookDevHud() {
                 <button
                   key={id}
                   type="button"
-                  onClick={() => requestJourney(id)}
+                  onClick={() => {
+                    if (id === 'tree') {
+                      unlockTreeAudio();
+                    }
+                    requestJourney(id);
+                  }}
                   aria-label={`前往${meta.name}`}
                   className={`relative flex min-w-[2.85rem] shrink-0 snap-start flex-col items-center gap-1 rounded-2xl border px-1.5 py-2 transition ${
                     focused
@@ -514,6 +645,6 @@ export default function LookDevHud() {
           </motion.div>
         ) : null}
       </AnimatePresence>
-    </>
+    </div>
   );
 }

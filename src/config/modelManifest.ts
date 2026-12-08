@@ -56,7 +56,7 @@ export const MODEL_MANIFEST: Record<ModelSlotId, ModelAssetSpec> = {
     url: '/models/pet.glb',
     targetHeight: 1.0,
     yOffset: 0,
-    rotationY: 0,
+    rotationY: Math.PI,
     castShadow: true,
     receiveShadow: true,
   },

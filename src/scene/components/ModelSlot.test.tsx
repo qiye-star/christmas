@@ -339,7 +339,7 @@ describe('<ModelSlot /> 渲染与降级契约', () => {
     const normalizedGroup = groups[1];
     expect(normalizedGroup.getAttribute('scale')).toBe('0.5');
     expect(normalizedGroup.getAttribute('position')).toBe('0,0.5,0');
-    expect(normalizedGroup.getAttribute('rotation')).toBe('0,0,0');
+    expect(normalizedGroup.getAttribute('rotation')).toBe(`0,${Math.PI},0`);
   });
 
   it('将外层 position / rotation / scale 透传到容器 group', async () => {

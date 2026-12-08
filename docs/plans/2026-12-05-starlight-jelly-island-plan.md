@@ -25,14 +25,14 @@
   验收：创建 `src/config/modelManifest.ts` 与 `ModelSlot`（含本地 `/draco/` 加载、包围盒高度归一化、阴影挂接与失败静默降级），运行 `npm test` 验证缺失/损坏模型优雅回退且无未捕获异常。
 - [x] T-14 升级灵动主角（雪精灵跟班/待机动作/吐槽气泡）、全岛微互动与三层隐藏寻宝彩蛋 · [2026-12-05-starlight-jelly-island-design.md §4](../specs/2026-12-05-starlight-jelly-island-design.md#4-7-大地标-3d-表现与交互契约) · 3h
   验收：首次入场播放 2s 魔盒俯冲运镜；主角带发光雪精灵跟班且静止 3s 触发待机哈气、点击弹吐槽气泡；戳松树落雪、戳烟囱冒爱心烟圈、海底可点漂流瓶、晶洞星核可切极光爆发/流星雨。
-- [ ] T-15 完成 5 个混元 Pro 手办朝向调优及无额度精雕雪松替换 · [2026-12-05-starlight-jelly-island-design.md §7](../specs/2026-12-05-starlight-jelly-island-design.md#7-外部-3d-模型管线与-remotion-视频--ai-视觉素材契约) · 2h
+- [x] T-15 完成 5 个混元 Pro 手办朝向调优及无额度精雕雪松替换 · [2026-12-05-starlight-jelly-island-design.md §7](../specs/2026-12-05-starlight-jelly-island-design.md#7-外部-3d-模型管线与-remotion-视频--ai-视觉素材契约) · 2h
   验收：5 个混元 Pro `.glb` 压缩手办（单文件 `<= 250KB`）朝向正面、贴地无穿帮；雪松全面替换为精致扇贝瓣状黏土风雕塑雪松，与盲盒手办画风统一。
-- [ ] T-17 终极优化果冻海波纹、拍岸浪花水溅、宝石级通透色阶与精雕海底动植物 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 4h
+- [x] T-17 终极优化果冻海波纹、拍岸浪花水溅、宝石级通透色阶与精雕海底动植物 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 4h
   验收：水面 140×140 丝滑高斯涟漪无锯齿、具 3 组 Gerstner 涌浪与拍岸白沫及抛物线溅射水珠、宝石级浅清深蓝透明色阶；海底可见分枝鹿角珊瑚、丝带海草、发光珍珠贝、流线摆尾鱼群、彩虹呼吸水母、星光小鳐鱼及海面浮冰小企鹅，点击水面带轻柔水滴音效。
 
 ## 第二阶段：3D 导航切全屏剧场、Remotion 短片与完整交付
 
-- [ ] T-07 构建 3D 导航休眠切全屏框架与「光束螺旋生长」纯净代码圣诞树剧场 · [2026-12-05-starlight-jelly-island-design.md §4](../specs/2026-12-05-starlight-jelly-island-design.md#4-7-大地标-3d-表现与交互契约) · 3h
+- [x] T-07 构建 3D 导航休眠切全屏框架与「光束螺旋生长」纯净代码圣诞树剧场 · [2026-12-05-starlight-jelly-island-design.md §4](../specs/2026-12-05-starlight-jelly-island-design.md#4-7-大地标-3d-表现与交互契约) · 3h
   验收：3D 大地图仅保留精致微缩水晶圣诞树；小人抵达圣诞树后丝滑切入全屏独立剧场（后台 3D Canvas 自动休眠 `frameloop="demand"`），完整演绎“底部光束螺旋冲顶 → 绽放金色五角星 → 树叶粒子层层生长（无照片）”配竖琴/星铃音效，支持重播、3 套配色切换与无损返回星岛。
 - [ ] T-08 实现其余六大全屏独立剧场交互、烟花引擎与高空星光小火车 · [2026-12-05-starlight-jelly-island-design.md §4](../specs/2026-12-05-starlight-jelly-island-design.md#4-7-大地标-3d-表现与交互契约) · 4h
   验收：大地图补齐高空星光小火车；木屋、扭蛋、冰湖孔明灯、萌宠兑换券、火漆拆信邮筒、跨年倒计时点屏烟花（含 `HAPPY 2027` 粒子字）均支持全屏沉浸体验与无损返回。

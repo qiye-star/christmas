@@ -14,10 +14,11 @@ import * as THREE from 'three';
 import ModelSlot from '../components/ModelSlot';
 import { LANDMARK_META } from '../../config/landmarkMeta';
 import { PATH_NODES, findPath } from '../navigation/pathGraph';
+import type { LandmarkId } from '../navigation/pathGraph';
 import { travelerRuntimePosition, useIslandStore } from '../../state/useIslandStore';
 import { triggerSeaRipple } from './seaRipple';
 import { createSeabedTerrainGeometry, terrainHeightAt } from './seabedField';
-import { createPineGeometry } from '../geometry/pineGeometry';
+import { createClayPineGeometries } from '../geometry/pineGeometry';
 import { createRoundedSlabGeometry } from '../geometry/roundedSlabGeometry';
 
 /* ------------------------------------------------------------------ */
@@ -57,25 +58,17 @@ const PINE_SPOTS: PineSpot[] = [
 const LAMP_SPOTS: Array<[number, number]> = [
   [1.5, 7.9],
   [1.5, 5.6],
-  [1.6, 2.6],
+  [2.2, 2.9],
   [-1.9, 0.8],
   [-2.2, -1.6],
   [1.7, -3.0],
 ];
 
 /* ------------------------------------------------------------------ */
-/* 五层圆润雪松（Instanced）                                            */
+/* 盲盒黏土风精雕雪松（Instanced + 点击落雪抖动）                          */
 /* ------------------------------------------------------------------ */
 
-const PINE_LAYERS = [
-  { radius: 1.02, height: 0.66, squash: 0.44 },
-  { radius: 0.9, height: 1.1, squash: 0.42 },
-  { radius: 0.74, height: 1.52, squash: 0.4 },
-  { radius: 0.56, height: 1.92, squash: 0.38 },
-  { radius: 0.38, height: 2.28, squash: 0.36 },
-];
-
-const PINE_GREENS = ['#1E4A45', '#245A52', '#2B665E', '#1C423F'];
+const PINE_TINTS = ['#FFFFFF', '#EFFCF7', '#F4F9FF', '#E5F7F0'];
 const PINE_WOBBLE_DURATION = 0.95;
 const SNOW_BURST_POOL = 54;
 const SNOW_BURST_LIFE = 1.35;
@@ -100,42 +93,50 @@ function InstancedPines() {
   const bulbRef = useRef<THREE.InstancedMesh>(null);
   const burstRef = useRef<THREE.InstancedMesh>(null);
 
-  const canopyGeometry = useMemo(() => new THREE.SphereGeometry(1, 10, 7), []);
-  const snowGeometry = useMemo(() => new THREE.SphereGeometry(1, 8, 5), []);
-  const trunkGeometry = useMemo(() => {
-    const geometry = new THREE.CylinderGeometry(0.11, 0.17, 1.3, 7);
-    geometry.translate(0, 0.65, 0);
-    return geometry;
-  }, []);
-  const bulbGeometry = useMemo(() => new THREE.SphereGeometry(0.045, 6, 5), []);
+  const clayPine = useMemo(createClayPineGeometries, []);
+  const bulbGeometry = useMemo(() => new THREE.SphereGeometry(0.042, 8, 6), []);
   const burstGeometry = useMemo(() => new THREE.IcosahedronGeometry(1, 0), []);
 
   const canopyMaterial = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshPhysicalMaterial({
+        vertexColors: true,
         color: '#FFFFFF',
-        roughness: 0.85,
+        roughness: 0.56,
         metalness: 0.02,
-        envMapIntensity: 0.35,
+        sheen: 0.48,
+        sheenRoughness: 0.65,
+        sheenColor: new THREE.Color('#6CE6C4'),
+        clearcoat: 0.14,
+        clearcoatRoughness: 0.45,
+        envMapIntensity: 0.52,
       }),
     [],
   );
   const snowMaterial = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#EFF7FE',
-        roughness: 0.8,
+      new THREE.MeshPhysicalMaterial({
+        vertexColors: true,
+        color: '#FFFFFF',
+        roughness: 0.42,
         metalness: 0.02,
-        envMapIntensity: 0.4,
+        sheen: 0.35,
+        sheenColor: new THREE.Color('#E3F4FF'),
+        clearcoat: 0.32,
+        clearcoatRoughness: 0.28,
+        envMapIntensity: 0.65,
       }),
     [],
   );
   const trunkMaterial = useMemo(
     () =>
-      new THREE.MeshStandardMaterial({
-        color: '#4B3426',
-        roughness: 0.9,
+      new THREE.MeshPhysicalMaterial({
+        vertexColors: true,
+        color: '#FFFFFF',
+        roughness: 0.72,
         metalness: 0.02,
+        clearcoat: 0.08,
+        envMapIntensity: 0.35,
       }),
     [],
   );
@@ -158,43 +159,26 @@ function InstancedPines() {
     [],
   );
 
+  const ornamentPerTree = clayPine.ornamentPositions.length;
+
   const layout = useMemo(() => {
+    const rotQuat = new THREE.Quaternion();
+    const rotEuler = new THREE.Euler();
     return PINE_SPOTS.map((spot, treeIndex) => {
-      const ground = terrainHeightAt(spot.x, spot.z) - 0.04;
-      const layerPositions = PINE_LAYERS.map((layer, layerIndex) => {
-        const sway = Math.sin(treeIndex * 2.7 + layerIndex * 1.9) * 0.12;
-        const swayZ = Math.cos(treeIndex * 1.9 + layerIndex * 2.3) * 0.12;
-        return {
-          position: new THREE.Vector3(
-            spot.x + sway,
-            ground + layer.height * spot.scale,
-            spot.z + swayZ,
-          ),
-          scale: new THREE.Vector3(
-            layer.radius * spot.scale * (1 + (layerIndex % 2) * 0.05),
-            layer.squash * spot.scale,
-            layer.radius * spot.scale,
-          ),
-        };
-      });
-      const bulbs = [0, 2, 4].map((layerIndex) => {
-        const layer = PINE_LAYERS[layerIndex];
-        const angle = treeIndex * 1.7 + layerIndex * 2.1;
-        return new THREE.Vector3(
-          spot.x + Math.cos(angle) * layer.radius * spot.scale * 0.82,
-          ground + layer.height * spot.scale + 0.03,
-          spot.z + Math.sin(angle) * layer.radius * spot.scale * 0.82,
-        );
+      const ground = terrainHeightAt(spot.x, spot.z) - 0.05;
+      rotQuat.setFromEuler(rotEuler.set(0, spot.yaw, 0));
+      const bulbs = clayPine.ornamentPositions.map((localOffset) => {
+        const rotated = localOffset.clone().multiplyScalar(spot.scale).applyQuaternion(rotQuat);
+        return new THREE.Vector3(spot.x + rotated.x, ground + rotated.y, spot.z + rotated.z);
       });
       return {
         spot,
         ground,
-        layerPositions,
         bulbs,
-        color: new THREE.Color(PINE_GREENS[treeIndex % PINE_GREENS.length]),
+        tint: new THREE.Color(PINE_TINTS[treeIndex % PINE_TINTS.length]),
       };
     });
-  }, []);
+  }, [clayPine]);
 
   const wobbleTimers = useRef<Float32Array>(new Float32Array(PINE_SPOTS.length));
   const wobbleDirs = useRef<Float32Array>(new Float32Array(PINE_SPOTS.length));
@@ -235,9 +219,7 @@ function InstancedPines() {
 
     const matrix = new THREE.Matrix4();
     const quaternion = new THREE.Quaternion();
-    const bulbColors = ['#FFD875', '#9EFFEB', '#FF8EC7'];
-    let canopyIndex = 0;
-    let snowIndex = 0;
+    const bulbColors = ['#FFD875', '#9EFFEB', '#FF8EC7', '#FFE8B0'];
     let bulbIndex = 0;
 
     layout.forEach((tree, treeIndex) => {
@@ -248,44 +230,16 @@ function InstancedPines() {
         new THREE.Vector3(tree.spot.scale, tree.spot.scale, tree.spot.scale),
       );
       trunk.setMatrixAt(treeIndex, matrix);
-
-      tree.layerPositions.forEach((layer) => {
-        matrix.compose(
-          layer.position,
-          quaternion,
-          layer.scale,
-        );
-        canopy.setMatrixAt(canopyIndex, matrix);
-        canopy.setColorAt(canopyIndex, tree.color);
-        canopyIndex += 1;
-
-        matrix.compose(
-          new THREE.Vector3(
-            layer.position.x,
-            layer.position.y + layer.scale.y * 0.55,
-            layer.position.z,
-          ),
-          quaternion,
-          new THREE.Vector3(
-            layer.scale.x * 0.92,
-            layer.scale.y * 0.42,
-            layer.scale.z * 0.92,
-          ),
-        );
-        snow.setMatrixAt(snowIndex, matrix);
-        snowIndex += 1;
-      });
+      canopy.setMatrixAt(treeIndex, matrix);
+      canopy.setColorAt(treeIndex, tree.tint);
+      snow.setMatrixAt(treeIndex, matrix);
 
       tree.bulbs.forEach((position, index) => {
-        matrix.compose(
-          position,
-          quaternion,
-          new THREE.Vector3(1, 1, 1),
-        );
+        matrix.compose(position, quaternion, new THREE.Vector3(1, 1, 1));
         bulbs.setMatrixAt(bulbIndex, matrix);
         bulbs.setColorAt(
           bulbIndex,
-          new THREE.Color(bulbColors[(bulbIndex + index) % bulbColors.length]),
+          new THREE.Color(bulbColors[(bulbIndex + index) % bulbColors.length]).multiplyScalar(1.35),
         );
         bulbIndex += 1;
       });
@@ -346,15 +300,13 @@ function InstancedPines() {
     [layout],
   );
 
-  const handlePineClick =
-    (divisor: number) => (event: ThreeEvent<MouseEvent>) => {
-      if (event.instanceId === undefined) {
-        return;
-      }
-      event.stopPropagation();
-      const treeIndex = Math.floor(event.instanceId / divisor);
-      shakePine(treeIndex);
-    };
+  const handlePineClick = (event: ThreeEvent<MouseEvent>) => {
+    if (event.instanceId === undefined) {
+      return;
+    }
+    event.stopPropagation();
+    shakePine(event.instanceId);
+  };
 
   useFrame((_, delta) => {
     const safeDelta = Math.min(delta, 0.08);
@@ -381,7 +333,7 @@ function InstancedPines() {
         const nextRemaining = Math.max(0, remaining - safeDelta);
         wobbleTimers.current[treeIndex] = nextRemaining;
         const elapsed = PINE_WOBBLE_DURATION - nextRemaining;
-        osc = Math.sin(elapsed * 26) * Math.exp(-elapsed * 4.8) * 0.16;
+        osc = Math.sin(elapsed * 26) * Math.exp(-elapsed * 4.8) * 0.14;
         if (nextRemaining === 0) {
           osc = 0;
           needsRestReset.current[treeIndex] = 0;
@@ -395,49 +347,29 @@ function InstancedPines() {
       const tiltZ = Math.sin(dir) * osc;
       scratchPivot.set(tree.spot.x, tree.ground, tree.spot.z);
 
-      scratchEuler.set(tiltX * 0.5, tree.spot.yaw, tiltZ * 0.5);
+      scratchEuler.set(tiltX * 0.6, tree.spot.yaw, tiltZ * 0.6);
       scratchQuat.setFromEuler(scratchEuler);
       scratchScale.set(tree.spot.scale, tree.spot.scale, tree.spot.scale);
       scratchMatrix.compose(scratchPivot, scratchQuat, scratchScale);
       trunk.setMatrixAt(treeIndex, scratchMatrix);
 
-      tree.layerPositions.forEach((layer, layerIndex) => {
-        const whip = 0.75 + layerIndex * 0.16;
-        scratchEuler.set(tiltX * whip, tree.spot.yaw, tiltZ * whip);
-        scratchQuat.setFromEuler(scratchEuler);
-        const relY = layer.position.y - tree.ground;
-        const relX = layer.position.x - tree.spot.x;
-        const relZ = layer.position.z - tree.spot.z;
-        scratchPos.set(
-          tree.spot.x + relX + Math.sin(tiltZ * whip) * relY,
-          tree.ground + relY * (1 - Math.abs(osc) * 0.15),
-          tree.spot.z + relZ + Math.sin(tiltX * whip) * relY,
-        );
-        scratchMatrix.compose(scratchPos, scratchQuat, layer.scale);
-        canopy.setMatrixAt(treeIndex * PINE_LAYERS.length + layerIndex, scratchMatrix);
-
-        scratchPos.y += layer.scale.y * 0.55;
-        scratchScale.set(
-          layer.scale.x * 0.92,
-          layer.scale.y * 0.42,
-          layer.scale.z * 0.92,
-        );
-        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
-        snow.setMatrixAt(treeIndex * PINE_LAYERS.length + layerIndex, scratchMatrix);
-      });
+      scratchEuler.set(tiltX, tree.spot.yaw, tiltZ);
+      scratchQuat.setFromEuler(scratchEuler);
+      scratchMatrix.compose(scratchPivot, scratchQuat, scratchScale);
+      canopy.setMatrixAt(treeIndex, scratchMatrix);
+      snow.setMatrixAt(treeIndex, scratchMatrix);
 
       tree.bulbs.forEach((position, bulbOffset) => {
         const relY = position.y - tree.ground;
-        const whip = 0.9 + bulbOffset * 0.25;
         scratchPos.set(
-          position.x + Math.sin(tiltZ * whip) * relY,
-          tree.ground + relY * (1 - Math.abs(osc) * 0.15),
-          position.z + Math.sin(tiltX * whip) * relY,
+          position.x + Math.sin(tiltZ) * relY,
+          tree.ground + relY * (1 - Math.abs(osc) * 0.12),
+          position.z + Math.sin(tiltX) * relY,
         );
         scratchQuat.setFromEuler(scratchEuler.set(0, tree.spot.yaw, 0));
         scratchScale.set(1, 1, 1);
         scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
-        bulbs.setMatrixAt(treeIndex * 3 + bulbOffset, scratchMatrix);
+        bulbs.setMatrixAt(treeIndex * ornamentPerTree + bulbOffset, scratchMatrix);
       });
     }
 
@@ -497,33 +429,34 @@ function InstancedPines() {
     <group>
       <instancedMesh
         ref={trunkRef}
-        args={[trunkGeometry, trunkMaterial, PINE_SPOTS.length]}
+        args={[clayPine.trunkGeometry, trunkMaterial, PINE_SPOTS.length]}
         castShadow
         receiveShadow
-        onClick={handlePineClick(1)}
+        onClick={handlePineClick}
         onPointerOver={handlePointerOver}
         onPointerOut={handlePointerOut}
       />
       <instancedMesh
         ref={canopyRef}
-        args={[canopyGeometry, canopyMaterial, PINE_SPOTS.length * PINE_LAYERS.length]}
+        args={[clayPine.foliageGeometry, canopyMaterial, PINE_SPOTS.length]}
         castShadow
         receiveShadow
-        onClick={handlePineClick(PINE_LAYERS.length)}
+        onClick={handlePineClick}
         onPointerOver={handlePointerOver}
         onPointerOut={handlePointerOut}
       />
       <instancedMesh
         ref={snowRef}
-        args={[snowGeometry, snowMaterial, PINE_SPOTS.length * PINE_LAYERS.length]}
+        args={[clayPine.snowFrostGeometry, snowMaterial, PINE_SPOTS.length]}
         castShadow
-        onClick={handlePineClick(PINE_LAYERS.length)}
+        receiveShadow
+        onClick={handlePineClick}
         onPointerOver={handlePointerOver}
         onPointerOut={handlePointerOut}
       />
       <instancedMesh
         ref={bulbRef}
-        args={[bulbGeometry, bulbMaterial, PINE_SPOTS.length * 3]}
+        args={[bulbGeometry, bulbMaterial, PINE_SPOTS.length * ornamentPerTree]}
         frustumCulled={false}
       />
       <instancedMesh
@@ -543,12 +476,22 @@ function StarBeacon({
   position,
   color,
   offset = 0,
+  landmarkId,
+  onClick,
 }: {
   position: [number, number, number];
   color: string;
   offset?: number;
+  landmarkId?: LandmarkId;
+  onClick?: () => void;
 }) {
-  const accent = useMemo(() => new THREE.Color(color), [color]);
+  const isVisited = useIslandStore((state) =>
+    landmarkId ? state.visitedLandmarks.includes(landmarkId) : false,
+  );
+  const accent = useMemo(
+    () => new THREE.Color(isVisited ? '#FFD875' : color),
+    [color, isVisited],
+  );
   const ringGeometry = useMemo(() => {
     const geometry = new THREE.RingGeometry(0.68, 0.88, 48);
     geometry.rotateX(-Math.PI / 2);
@@ -608,6 +551,25 @@ function StarBeacon({
 
   return (
     <group position={position}>
+      {onClick ? (
+        <mesh
+          position-y={0.95}
+          onClick={(event) => {
+            event.stopPropagation();
+            onClick();
+          }}
+          onPointerOver={(event) => {
+            event.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={() => {
+            document.body.style.cursor = '';
+          }}
+        >
+          <cylinderGeometry args={[0.92, 0.92, 2.0, 12]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+        </mesh>
+      ) : null}
       <mesh ref={ringRef} geometry={ringGeometry} material={ringMaterial} position-y={0.07} />
       <mesh geometry={beamGeometry} material={beamMaterial} position-y={0.9} />
       <mesh ref={starRef} geometry={starGeometry} material={starMaterial} position-y={1.72} />
@@ -862,20 +824,20 @@ function ArchBridge() {
   const plankGeometry = useMemo(() => createRoundedSlabGeometry(1.15, 0.5, 0.12, 0.05), []);
   const railGeometry = useMemo(() => {
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-3.82, 2.86, 0.88),
-      new THREE.Vector3(-4.5, 3.24, 1.06),
-      new THREE.Vector3(-5.25, 2.84, 1.28),
+      new THREE.Vector3(-3.82, 2.94, 0.88),
+      new THREE.Vector3(-4.5, 3.36, 1.06),
+      new THREE.Vector3(-5.25, 2.92, 1.28),
     ]);
     return new THREE.TubeGeometry(curve, 22, 0.045, 6, false);
   }, []);
 
   const samples = useMemo(() => {
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-3.82, 2.34, 0.88),
-      new THREE.Vector3(-4.2, 2.54, 0.96),
-      new THREE.Vector3(-4.55, 2.66, 1.05),
-      new THREE.Vector3(-4.9, 2.54, 1.16),
-      new THREE.Vector3(-5.25, 2.34, 1.28),
+      new THREE.Vector3(-3.82, 2.44, 0.88),
+      new THREE.Vector3(-4.2, 2.68, 0.96),
+      new THREE.Vector3(-4.55, 2.82, 1.05),
+      new THREE.Vector3(-4.9, 2.68, 1.16),
+      new THREE.Vector3(-5.25, 2.44, 1.28),
     ]);
     const count = 16;
     return Array.from({ length: count }, (_, index) => {
@@ -1314,7 +1276,7 @@ function LakeDock() {
   );
 }
 
-function GiftBoxes() {
+function GiftBoxes({ onSelect }: { onSelect?: (event: ThreeEvent<MouseEvent>) => void }) {
   const gifts = [
     { position: [1.1, 0.22, 1.05] as [number, number, number], size: [0.52, 0.46, 0.52], color: '#B3202F', ribbon: '#FFD875' },
     { position: [-1.2, 0.2, 1.15] as [number, number, number], size: [0.42, 0.4, 0.42], color: '#2D6A67', ribbon: '#FFE9F4' },
@@ -1322,7 +1284,24 @@ function GiftBoxes() {
   ];
 
   return (
-    <group>
+    <group
+      onClick={onSelect}
+      onPointerOver={
+        onSelect
+          ? (event) => {
+              event.stopPropagation();
+              document.body.style.cursor = 'pointer';
+            }
+          : undefined
+      }
+      onPointerOut={
+        onSelect
+          ? () => {
+              document.body.style.cursor = '';
+            }
+          : undefined
+      }
+    >
       {gifts.map((gift, index) => (
         <group key={`gift-${index}`} position={gift.position}>
           <RoundedBox args={gift.size as [number, number, number]} radius={0.05} smoothness={3}>
@@ -1342,81 +1321,210 @@ function GiftBoxes() {
   );
 }
 
-function TreeLandmark() {
-  const treeGeometry = useMemo(createPineGeometry, []);
-  const treeMaterial = useMemo(
-    () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.02 }),
-    [],
-  );
-  const spiral = useMemo(() => {
-    const count = 360;
-    const positions = new Float32Array(count * 3);
-    const colors = new Float32Array(count * 3);
-    const gold = new THREE.Color('#FFD875');
-    const mint = new THREE.Color('#9EFFEB');
-    for (let index = 0; index < count; index += 1) {
-      const t = index / (count - 1);
-      const angle = t * Math.PI * 11;
-      const radius = (1 - t * 0.78) * 1.38;
-      positions[index * 3] = Math.cos(angle) * radius;
-      positions[index * 3 + 1] = 0.32 + t * 3.78;
-      positions[index * 3 + 2] = Math.sin(angle) * radius;
-      const color = index % 3 === 0 ? mint : gold;
-      colors[index * 3] = color.r;
-      colors[index * 3 + 1] = color.g;
-      colors[index * 3 + 2] = color.b;
+function MiniatureHubTree() {
+  const starRef = useRef<THREE.Group>(null);
+  const motesRef = useRef<THREE.Points>(null);
+
+  const clayPine = useMemo(createClayPineGeometries, []);
+  const ribbonGeometry = useMemo(() => {
+    const points: THREE.Vector3[] = [];
+    const turns = 4.2;
+    const count = 88;
+    for (let i = 0; i <= count; i += 1) {
+      const t = i / count;
+      const angle = t * Math.PI * 2 * turns;
+      const radius = THREE.MathUtils.lerp(1.36, 0.14, Math.pow(t, 0.88));
+      const y = THREE.MathUtils.lerp(0.55, 3.32, t);
+      points.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius));
     }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    return geometry;
+    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 96, 0.026, 6, false);
   }, []);
-  const spiralMaterial = useMemo(
+
+  const starGeometry = useMemo(() => {
+    const shape = new THREE.Shape();
+    const outerR = 0.28;
+    const innerR = 0.12;
+    for (let i = 0; i < 10; i += 1) {
+      const r = i % 2 === 0 ? outerR : innerR;
+      const angle = (i / 10) * Math.PI * 2 + Math.PI / 2;
+      const x = Math.cos(angle) * r;
+      const y = Math.sin(angle) * r;
+      if (i === 0) shape.moveTo(x, y);
+      else shape.lineTo(x, y);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.07,
+      bevelEnabled: true,
+      bevelSize: 0.024,
+      bevelThickness: 0.024,
+      bevelSegments: 2,
+    });
+    geo.center();
+    return geo;
+  }, []);
+
+  const motesGeometry = useMemo(() => {
+    const count = 180;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      const t = ((i * 0.6180339887) % 1);
+      const angle = i * 2.39996;
+      const radius = THREE.MathUtils.lerp(1.55, 0.22, t) + ((i % 7) - 3) * 0.04;
+      positions[i * 3] = Math.cos(angle) * radius;
+      positions[i * 3 + 1] = 0.4 + t * 3.3;
+      positions[i * 3 + 2] = Math.sin(angle) * radius;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    return geo;
+  }, []);
+
+  const foliageMaterial = useMemo(
     () =>
-      new THREE.PointsMaterial({
-        size: 0.1,
+      new THREE.MeshPhysicalMaterial({
         vertexColors: true,
-        transparent: true,
-        opacity: 0.95,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        toneMapped: false,
-        sizeAttenuation: true,
+        color: '#E6FFF6',
+        roughness: 0.4,
+        metalness: 0.06,
+        sheen: 0.65,
+        sheenColor: new THREE.Color('#6CE6C4'),
+        clearcoat: 0.45,
+        clearcoatRoughness: 0.22,
+        envMapIntensity: 0.78,
       }),
     [],
   );
-  const spiralRef = useRef<THREE.Points>(null);
-  const starRef = useRef<THREE.Mesh>(null);
 
-  useFrame((state) => {
+  const snowMaterial = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        vertexColors: true,
+        color: '#FFFFFF',
+        roughness: 0.34,
+        clearcoat: 0.55,
+        clearcoatRoughness: 0.2,
+        envMapIntensity: 0.85,
+      }),
+    [],
+  );
+
+  const ribbonMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FFE29A').multiplyScalar(1.35),
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const starMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FFE89C').multiplyScalar(1.6),
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const motesMaterial = useMemo(
+    () =>
+      new THREE.PointsMaterial({
+        color: new THREE.Color('#FFE8B0').multiplyScalar(1.35),
+        size: 0.085,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const ornamentColors = ['#FFD875', '#9EFFEB', '#FF8EC7', '#FFE8B0'];
+
+  useFrame((state, delta) => {
     const elapsed = state.clock.elapsedTime;
-    if (spiralRef.current) {
-      spiralRef.current.rotation.y = elapsed * 0.14;
-    }
     if (starRef.current) {
-      starRef.current.rotation.y = elapsed * 0.8;
-      starRef.current.position.y = 4.42 + Math.sin(elapsed * 1.3) * 0.08;
+      starRef.current.rotation.y += delta * 0.85;
+      starRef.current.scale.setScalar(1 + Math.sin(elapsed * 2.2) * 0.06);
+    }
+    if (motesRef.current) {
+      motesRef.current.rotation.y = elapsed * 0.28;
     }
   });
+
+  return (
+    <group>
+      <group scale={1.42}>
+        <mesh geometry={clayPine.trunkGeometry} castShadow receiveShadow>
+          <meshPhysicalMaterial vertexColors roughness={0.7} clearcoat={0.1} />
+        </mesh>
+        <mesh geometry={clayPine.foliageGeometry} material={foliageMaterial} castShadow receiveShadow />
+        <mesh geometry={clayPine.snowFrostGeometry} material={snowMaterial} castShadow receiveShadow />
+        {clayPine.ornamentPositions.map((pos, idx) => (
+          <mesh key={`hub-tree-orn-${idx}`} position={pos}>
+            <sphereGeometry args={[0.058, 10, 8]} />
+            <meshBasicMaterial
+              color={new THREE.Color(ornamentColors[idx % ornamentColors.length]).multiplyScalar(1.45)}
+              toneMapped={false}
+            />
+          </mesh>
+        ))}
+      </group>
+      <mesh geometry={ribbonGeometry} material={ribbonMaterial} />
+      <points ref={motesRef} geometry={motesGeometry} material={motesMaterial} />
+      <group ref={starRef} position={[0, 3.66, 0]}>
+        <mesh geometry={starGeometry} material={starMaterial} />
+      </group>
+    </group>
+  );
+}
+
+function TreeLandmark() {
+  const handleWalkToTree = useCallback((event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    useIslandStore.getState().requestJourney('tree');
+  }, []);
 
   return (
     <group
       position={[
         PATH_NODES.tree.position[0] + 0.1,
-        PATH_NODES.tree.position[1] - 0.18,
+        PATH_NODES.tree.position[1] - 0.02,
         PATH_NODES.tree.position[2] - 1.25,
       ]}
     >
-      <mesh geometry={treeGeometry} material={treeMaterial} scale={[1.9, 2.12, 1.9]} />
-      <points ref={spiralRef} geometry={spiral} material={spiralMaterial} />
-      <mesh ref={starRef} position={[0, 4.42, 0]}>
-        <octahedronGeometry args={[0.26, 0]} />
-        <meshBasicMaterial
-          color={new THREE.Color('#FFD875').multiplyScalar(1.3)}
-          toneMapped={false}
-        />
+      <group
+        onClick={handleWalkToTree}
+        onPointerOver={(event) => {
+          event.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = '';
+        }}
+      >
+        <MiniatureHubTree />
+      </group>
+
+      {/* 树底雪地点击热区：轻触树基或礼盒可召唤旅人前往并切入全屏圣诞树剧场 */}
+      <mesh
+        position={[0, 0.21, 0]}
+        onClick={handleWalkToTree}
+        onPointerOver={(event) => {
+          event.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = '';
+        }}
+      >
+        <cylinderGeometry args={[1.9, 2.0, 0.42, 20]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
       </mesh>
-      <GiftBoxes />
+
+      <GiftBoxes onSelect={handleWalkToTree} />
     </group>
   );
 }
@@ -2254,11 +2362,41 @@ export default function IslandTerrain() {
       <PetCorner />
       <Observatory />
 
-      <StarBeacon position={[0.85, 0.2, 9.55]} color={LANDMARK_META.postbox.accent} offset={0.4} />
-      <StarBeacon position={[8.15, 0.2, 7.25]} color={LANDMARK_META.gacha.accent} offset={2.9} />
-      <StarBeacon position={[1.8, 2.2, 1.05]} color={LANDMARK_META.tree.accent} offset={4.2} />
-      <StarBeacon position={[-7.5, 2.16, 1.9]} color={LANDMARK_META.cabin.accent} offset={1.6} />
-      <StarBeacon position={[-4.8, 2.18, -4.2]} color={LANDMARK_META.pet.accent} offset={3.5} />
+      <StarBeacon
+        position={[0.85, 0.2, 9.55]}
+        color={LANDMARK_META.postbox.accent}
+        offset={0.4}
+        landmarkId="postbox"
+        onClick={() => useIslandStore.getState().requestJourney('postbox')}
+      />
+      <StarBeacon
+        position={[8.15, 0.2, 7.25]}
+        color={LANDMARK_META.gacha.accent}
+        offset={2.9}
+        landmarkId="gacha"
+        onClick={() => useIslandStore.getState().requestJourney('gacha')}
+      />
+      <StarBeacon
+        position={[1.8, 2.2, 1.05]}
+        color={LANDMARK_META.tree.accent}
+        offset={4.2}
+        landmarkId="tree"
+        onClick={() => useIslandStore.getState().requestJourney('tree')}
+      />
+      <StarBeacon
+        position={[-7.5, 2.16, 1.9]}
+        color={LANDMARK_META.cabin.accent}
+        offset={1.6}
+        landmarkId="cabin"
+        onClick={() => useIslandStore.getState().requestJourney('cabin')}
+      />
+      <StarBeacon
+        position={[-4.8, 2.18, -4.2]}
+        color={LANDMARK_META.pet.accent}
+        offset={3.5}
+        landmarkId="pet"
+        onClick={() => useIslandStore.getState().requestJourney('pet')}
+      />
 
       {lampPositions.map((position, index) => (
         <StreetLamp key={`lamp-${index}`} position={position} />

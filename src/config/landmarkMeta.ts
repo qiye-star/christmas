@@ -65,7 +65,7 @@ export const LANDMARK_META: Record<LandmarkId, LandmarkMeta> = {
     accent: '#4FFFB0',
     tier: 2,
     teaser: '整座岛最高的一束光，绕着照片星环。',
-    reveal: 'Look-Dev 星树轮廓已就位；4,500 粒子双螺旋与星云炸裂将在 T-07 接入。',
+    reveal: '4,400 粒子双螺旋圣诞树、8 颗金句挂饰与 3D 拍立得星环已点亮；轻触或长按树顶大星可触发星云炸裂重组。',
   },
   cabin: {
     id: 'cabin',

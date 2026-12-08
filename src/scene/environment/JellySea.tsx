@@ -1,12 +1,14 @@
 /**
- * 真·立体果冻海（spec §2.2，1:1 移植 `island-jelly` 物理高度场）。
+ * 真·立体果冻海（spec §2.2，140×140 丝滑高斯波动 + 3层 Gerstner 涌浪 + 拍岸蕾丝白沫 + 物理水花溅射）。
  *
- * - 顶面 `NearSea`：CPU 实时求解 160×160 2D 浅水波动方程（`h`, `hNext`, `v`），
- *   带雪岛海岸线与圆角玻璃壁反射/阻尼，RGBA8 双字节 16-bit 编码上传 `uHeight`
- *   （`NearestFilter` + Shader 手动双线性插值，移动端 WebGL2 零扩展依赖）；
- * - 指针直接拖曳/轻触海面：支持 `onPointerDown` / `onPointerMove` 实时搅动果冻海波浪，
- *   并在拖曳期间临时锁定 OrbitControls 旋转，同步通过 `seaRipple.ts` 惊散附近水下鱼群与水母；
- * - 侧面 `WaterWall`、上下 `BlockRim` / `BlockBottomRim`、`Caustics` 及圣诞⇄跨年平滑过渡完整保留。
+ * - 顶面 `NearSea`：140×140 高细分曲面，CPU 求解 160×160 各向同性 9 点拉普拉斯浅水波动方程
+ *   （高斯钟形核注入 + 柔和二次弹性回弹），配合顶点 9 邻域平滑法线与片元 C¹ 9 邻域 B 样条法线，
+ *   消除一切锯齿与碎裂高光；叠加 3 层方向性 Gerstner 涌浪与周期性拍岸蕾丝泡沫；
+ * - 物理抛物线岸线水花（`ShoreSplashes` `InstancedMesh` 140 颗晶莹水珠）：
+ *   随涌浪节律沿 `SHORE_SPLASH_POINTS` 自然腾起，并在点击/搅波触岸时激起活泼水花；
+ * - 手机端智能手势区分：开阔海面轻点（< 12px）触发丝滑涟漪 + 水滴啵声 + 水花溅射；
+ *   海面拖曳平滑搅浪并临时锁定旋转；岛屿/天空处拖曳自由旋转相机零冲突；
+ * - 宝石级通透色阶（浅滩 alpha 0.07 → 深海 0.38 → 菲涅尔边缘 0.82）+ 清晰海床焦散与水柱侧壁。
  */
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -17,15 +19,20 @@ import { useIslandStore } from '../../state/useIslandStore';
 import { createDampedPalette, dampPalette } from './palette';
 import {
   drainSeaDrops,
+  drainShoreSplashes,
   injectSeaDisturbance,
+  playWaterPlop,
   seaRippleSignal,
+  triggerSeaRipple,
+  triggerShoreSplash,
 } from './seaRipple';
-import type { SeaDrop } from './seaRipple';
+import type { SeaDrop, ShoreSplashEvent } from './seaRipple';
 import {
   BLOCK_BOTTOM,
   BLOCK_HALF,
   BLOCK_RADIUS,
   BLOCK_SIZE,
+  SHORE_SPLASH_POINTS,
   TERRAIN_SAMPLE_GLSL,
   WATER_LEVEL,
   blockSDF,
@@ -39,16 +46,20 @@ import {
 import UnderwaterLife from './UnderwaterLife';
 
 const SEA_GRID = 160;
-const SURFACE_SEGMENTS = 128;
+const SURFACE_SEGMENTS = 140;
 const SEA_HEIGHT_MIN = -0.45;
 const SEA_HEIGHT_MAX = 0.45;
 const SEA_HEIGHT_SPAN = SEA_HEIGHT_MAX - SEA_HEIGHT_MIN;
-const SEA_WAVE_CLAMP = 0.36;
+const SEA_WAVE_CLAMP = 0.34;
 const FIXED_STEP = 1 / 60;
 const WHITE = new THREE.Color('#FFFFFF');
 
+const SPLASH_POOL_SIZE = 140;
+const SPLASH_GRAVITY = 9.4;
+const TAP_DRAG_THRESHOLD_PX = 12;
+
 /* ------------------------------------------------------------------ */
-/* 160x160 浅水波动高度场仿真                                           */
+/* 160x160 丝滑高斯波动高度场仿真（各向同性 9 点拉普拉斯）                */
 /* ------------------------------------------------------------------ */
 
 interface SeaSimState {
@@ -93,7 +104,7 @@ function createSeaSimState(): SeaSimState {
         const depth = WATER_LEVEL - terrainHeightAt(x, z);
         if (depth <= 0.015) {
           cellMask[idx] = 1;
-        } else if (depth < 0.36) {
+        } else if (depth < 0.42) {
           cellMask[idx] = 2;
         } else {
           cellMask[idx] = 3;
@@ -121,11 +132,11 @@ function createSeaSimState(): SeaSimState {
         cellMask[idx + SEA_GRID] <= 1;
 
       if (touchesBoundary) {
-        shoreDamp[idx] = 0.974;
+        shoreDamp[idx] = 0.976;
       } else if (mask === 2) {
-        shoreDamp[idx] = 0.988;
+        shoreDamp[idx] = 0.989;
       } else {
-        shoreDamp[idx] = 0.9945;
+        shoreDamp[idx] = 0.9948;
       }
     }
   }
@@ -142,28 +153,34 @@ function createSeaSimState(): SeaSimState {
     ambientTimer: 0.9,
   };
 
-  // 初始两道轻柔呼吸波，让开场水面立刻带有真实果冻起伏
-  addDropToSim(sim, 8.2, -1.6, 0.032, 1.05);
-  addDropToSim(sim, -8.4, 6.2, 0.026, 0.95);
+  // 初始两道轻柔果冻呼吸波
+  addDropToSim(sim, 8.2, -1.6, 0.028, 1.05);
+  addDropToSim(sim, -8.4, 6.2, 0.024, 0.98);
   packHeightTexture(sim);
   return sim;
 }
 
+/**
+ * 宽柔和的高斯钟形核（radius = 4.2..6.0 网格单元）+ 柔和二次弹性环回弹，
+ * 避免单格硬脉冲引发网格锯齿与高频碎裂高光。
+ */
 function addDropToSim(
   sim: SeaSimState,
   x: number,
   z: number,
-  heightDelta: number,
+  impulseDelta: number,
   radius: number,
 ): void {
   const u = x / BLOCK_SIZE + 0.5;
   const v = z / BLOCK_SIZE + 0.5;
   const cx = u * (SEA_GRID - 1);
   const cz = v * (SEA_GRID - 1);
-  const cellR = Math.max(1.2, (radius / BLOCK_SIZE) * (SEA_GRID - 1));
+  const rawCellR = (radius / BLOCK_SIZE) * (SEA_GRID - 1);
+  const cellR = THREE.MathUtils.clamp(rawCellR, 4.2, 6.0);
   const ixCenter = Math.round(cx);
   const izCenter = Math.round(cz);
-  const reach = Math.ceil(cellR);
+  const outerFactor = 2.15;
+  const reach = Math.ceil(cellR * outerFactor);
 
   for (let dz = -reach; dz <= reach; dz += 1) {
     const gz = izCenter + dz;
@@ -181,21 +198,30 @@ function addDropToSim(
       if (mask <= 1) {
         continue;
       }
-      const dist = Math.hypot(dx, dz) / cellR;
-      if (dist >= 1) {
+
+      const normDist = Math.hypot(dx + (ixCenter - cx), dz + (izCenter - cz)) / cellR;
+      if (normDist >= outerFactor) {
         continue;
       }
-      const falloff = Math.cos(dist * Math.PI * 0.5);
-      const weight = falloff * falloff;
-      const shoalScale = mask === 2 ? 0.65 : 1.0;
-      const nextHeight = sim.h[idx] + heightDelta * weight * shoalScale;
+
+      // 主高斯钟形脉冲 + 温柔二次弹性环波肩
+      const bell = Math.exp(-normDist * normDist * 2.55);
+      const reboundRing = Math.exp(-Math.pow((normDist - 1.12) / 0.44, 2)) * 0.24;
+      const edgeTaper =
+        normDist > 1.55
+          ? 1 - THREE.MathUtils.smoothstep(normDist, 1.55, outerFactor)
+          : 1;
+      const kernel = (bell - reboundRing) * edgeTaper;
+
+      const shoalScale = mask === 2 ? 0.62 : 1.0;
+      const nextHeight = sim.h[idx] + impulseDelta * 0.32 * kernel * shoalScale;
       sim.h[idx] =
         nextHeight > SEA_WAVE_CLAMP
           ? SEA_WAVE_CLAMP
           : nextHeight < -SEA_WAVE_CLAMP
             ? -SEA_WAVE_CLAMP
             : nextHeight;
-      sim.v[idx] += heightDelta * 0.45 * weight * shoalScale;
+      sim.v[idx] += impulseDelta * 0.48 * kernel * shoalScale;
     }
   }
 }
@@ -213,16 +239,23 @@ function stepSeaSim(sim: SeaSimState): void {
         continue;
       }
       const hc = h[idx];
-      // 岛岸与圆角玻璃壁采用零通量反射条件（Neumann 反射 + 边界阻尼）
+      // 各向同性 9 点拉普拉斯（0.20 四邻 + 0.05 对角）+ Neumann 零通量反射，圆润无棱角
       const hL = cellMask[idx - 1] <= 1 ? hc : h[idx - 1];
       const hR = cellMask[idx + 1] <= 1 ? hc : h[idx + 1];
       const hD = cellMask[idx - SEA_GRID] <= 1 ? hc : h[idx - SEA_GRID];
       const hU = cellMask[idx + SEA_GRID] <= 1 ? hc : h[idx + SEA_GRID];
-      const avg = (hL + hR + hD + hU) * 0.25;
+      const hDL = cellMask[idx - SEA_GRID - 1] <= 1 ? hc : h[idx - SEA_GRID - 1];
+      const hDR = cellMask[idx - SEA_GRID + 1] <= 1 ? hc : h[idx - SEA_GRID + 1];
+      const hUL = cellMask[idx + SEA_GRID - 1] <= 1 ? hc : h[idx + SEA_GRID - 1];
+      const hUR = cellMask[idx + SEA_GRID + 1] <= 1 ? hc : h[idx + SEA_GRID + 1];
 
-      const vel = (v[idx] + (avg - hc) * 0.34) * shoreDamp[idx];
+      const avg = (hL + hR + hD + hU) * 0.2 + (hDL + hDR + hUL + hUR) * 0.05;
+      const vel = (v[idx] + (avg - hc) * 0.29) * shoreDamp[idx];
       v[idx] = vel;
-      const nextH = (hc + vel) * 0.9992;
+
+      // 极轻微空间粘性平滑，维持果冻表面奶油般温润质感
+      const smoothed = hc * 0.992 + avg * 0.008;
+      const nextH = (smoothed + vel) * 0.9992;
       hNext[idx] =
         nextH > SEA_WAVE_CLAMP
           ? SEA_WAVE_CLAMP
@@ -246,13 +279,285 @@ function packHeightTexture(sim: SeaSimState): void {
     else if (normalized > 1) normalized = 1;
 
     const encoded = Math.round(normalized * 65535);
-    const energy = Math.min(255, Math.round(Math.abs(v[idx]) * 2400));
+    const energy = Math.min(255, Math.round(Math.abs(v[idx]) * 2200));
     const offset = idx * 4;
     texData[offset] = (encoded >> 8) & 0xff;
     texData[offset + 1] = encoded & 0xff;
     texData[offset + 2] = energy;
     texData[offset + 3] = 255;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 物理抛物线岸线水花溅射系统（140 颗高光水珠）                          */
+/* ------------------------------------------------------------------ */
+
+interface SplashDroplet {
+  active: boolean;
+  x0: number;
+  y0: number;
+  z0: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  baseScale: number;
+}
+
+function createSplashPool(): SplashDroplet[] {
+  return Array.from({ length: SPLASH_POOL_SIZE }, () => ({
+    active: false,
+    x0: 0,
+    y0: WATER_LEVEL,
+    z0: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    age: 0,
+    life: 0.6,
+    baseScale: 1,
+  }));
+}
+
+function ShoreSplashes({
+  dropletColor,
+  dropletEmissive,
+}: {
+  dropletColor: THREE.Color;
+  dropletEmissive: THREE.Color;
+}) {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const poolRef = useRef<SplashDroplet[]>(createSplashPool());
+  const cursorRef = useRef(0);
+  const anchorCooldowns = useMemo(
+    () => new Float32Array(SHORE_SPLASH_POINTS.length),
+    [],
+  );
+  const pendingSplashScratch = useMemo<ShoreSplashEvent[]>(() => [], []);
+
+  const geometry = useMemo(() => new THREE.SphereGeometry(0.04, 7, 5), []);
+  const material = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#F2FFFE',
+        emissive: '#B8FFF4',
+        emissiveIntensity: 0.72,
+        roughness: 0.06,
+        metalness: 0.04,
+        clearcoat: 1,
+        clearcoatRoughness: 0.06,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const scratchPos = useMemo(() => new THREE.Vector3(), []);
+  const scratchQuat = useMemo(() => new THREE.Quaternion(), []);
+  const scratchScale = useMemo(() => new THREE.Vector3(), []);
+  const scratchMatrix = useMemo(() => new THREE.Matrix4(), []);
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+      material.dispose();
+    };
+  }, [geometry, material]);
+
+  const spawnDroplet = (
+    x: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    life: number,
+    baseScale: number,
+  ) => {
+    const pool = poolRef.current;
+    let slot = pool[cursorRef.current];
+    for (let probe = 0; probe < SPLASH_POOL_SIZE; probe += 1) {
+      const idx = (cursorRef.current + probe) % SPLASH_POOL_SIZE;
+      if (!pool[idx].active) {
+        slot = pool[idx];
+        cursorRef.current = (idx + 1) % SPLASH_POOL_SIZE;
+        break;
+      }
+    }
+    if (slot.active) {
+      cursorRef.current = (cursorRef.current + 1) % SPLASH_POOL_SIZE;
+    }
+
+    slot.active = true;
+    slot.x0 = x;
+    slot.y0 = WATER_LEVEL + 0.02;
+    slot.z0 = z;
+    slot.vx = vx;
+    slot.vy = vy;
+    slot.vz = vz;
+    slot.age = 0;
+    slot.life = life;
+    slot.baseScale = baseScale;
+  };
+
+  const emitShoreBurst = (
+    anchorX: number,
+    anchorZ: number,
+    nx: number,
+    nz: number,
+    count: number,
+    power: number,
+  ) => {
+    const tx = -nz;
+    const tz = nx;
+    for (let i = 0; i < count; i += 1) {
+      const spread = (Math.random() - 0.5) * 0.85;
+      const forward = (0.35 + Math.random() * 0.95) * power;
+      const side = spread * 0.72 * power;
+      const vx = nx * forward + tx * side;
+      const vz = nz * forward + tz * side;
+      const vy = (1.35 + Math.random() * 1.45) * power;
+      const life = THREE.MathUtils.clamp((2 * vy) / SPLASH_GRAVITY + 0.05, 0.32, 0.78);
+      spawnDroplet(
+        anchorX + nx * 0.06 + tx * (Math.random() - 0.5) * 0.24,
+        anchorZ + nz * 0.06 + tz * (Math.random() - 0.5) * 0.24,
+        vx,
+        vy,
+        vz,
+        life,
+        (0.7 + Math.random() * 0.65) * Math.min(1.25, 0.75 + power * 0.35),
+      );
+    }
+  };
+
+  const emitOpenWaterCrown = (x: number, z: number, count: number, power: number) => {
+    for (let i = 0; i < count; i += 1) {
+      const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+      const radial = (0.38 + Math.random() * 0.65) * power;
+      const vy = (1.55 + Math.random() * 1.15) * power;
+      const life = THREE.MathUtils.clamp((2 * vy) / SPLASH_GRAVITY + 0.04, 0.32, 0.72);
+      spawnDroplet(
+        x + Math.cos(angle) * 0.08,
+        z + Math.sin(angle) * 0.08,
+        Math.cos(angle) * radial,
+        vy,
+        Math.sin(angle) * radial,
+        life,
+        0.78 + Math.random() * 0.5,
+      );
+    }
+  };
+
+  useFrame((state, delta) => {
+    const mesh = meshRef.current;
+    if (!mesh) {
+      return;
+    }
+
+    const elapsed = state.clock.elapsedTime;
+    const safeDelta = Math.min(delta, 0.06);
+
+    material.color.copy(dropletColor);
+    material.emissive.copy(dropletEmissive);
+
+    // 1. 涌浪拍岸节律自动喷溅：与主涌浪方向 (0.82, 0.57) 同步
+    for (let i = 0; i < SHORE_SPLASH_POINTS.length; i += 1) {
+      if (anchorCooldowns[i] > 0) {
+        anchorCooldowns[i] -= safeDelta;
+        continue;
+      }
+      const pt = SHORE_SPLASH_POINTS[i];
+      const swellPhase = (pt.x * 0.82 + pt.z * 0.57) * 0.84 + i * 0.27;
+      const crest = Math.sin(swellPhase - elapsed * 1.42);
+      if (crest > 0.89) {
+        anchorCooldowns[i] = 1.65 + (i % 5) * 0.35;
+        emitShoreBurst(pt.x, pt.z, pt.nx, pt.nz, 3 + (i % 2), 0.72 + (i % 3) * 0.11);
+      }
+    }
+
+    // 2. 用户点击 / 拖曳 / 摇晃纸船触发的即时水花事件
+    drainShoreSplashes(pendingSplashScratch);
+    for (let s = 0; s < pendingSplashScratch.length; s += 1) {
+      const ev = pendingSplashScratch[s];
+      let nearestIdx = -1;
+      let nearestDist = Infinity;
+      for (let i = 0; i < SHORE_SPLASH_POINTS.length; i += 1) {
+        const pt = SHORE_SPLASH_POINTS[i];
+        const dist = Math.hypot(pt.x - ev.x, pt.z - ev.z);
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearestIdx = i;
+        }
+      }
+
+      if (nearestIdx >= 0 && nearestDist < 3.8) {
+        const anchor = SHORE_SPLASH_POINTS[nearestIdx];
+        const count = Math.round(7 + ev.intensity * 6);
+        emitShoreBurst(
+          anchor.x,
+          anchor.z,
+          anchor.nx,
+          anchor.nz,
+          count,
+          0.92 + ev.intensity * 0.36,
+        );
+      }
+      if (ev.intensity >= 0.7) {
+        emitOpenWaterCrown(ev.x, ev.z, 6, 0.75 + ev.intensity * 0.28);
+      }
+    }
+
+    // 3. 更新物理抛物线运动并写入 InstancedMesh 矩阵
+    const pool = poolRef.current;
+    for (let i = 0; i < SPLASH_POOL_SIZE; i += 1) {
+      const drop = pool[i];
+      if (!drop.active) {
+        scratchPos.set(0, WATER_LEVEL - 5, 0);
+        scratchScale.set(0, 0, 0);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        mesh.setMatrixAt(i, scratchMatrix);
+        continue;
+      }
+
+      drop.age += safeDelta;
+      const t = drop.age;
+      const y = drop.y0 + drop.vy * t - 0.5 * SPLASH_GRAVITY * t * t;
+      if (t >= drop.life || y < WATER_LEVEL - 0.04) {
+        drop.active = false;
+        scratchPos.set(0, WATER_LEVEL - 5, 0);
+        scratchScale.set(0, 0, 0);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        mesh.setMatrixAt(i, scratchMatrix);
+        continue;
+      }
+
+      const progress = t / drop.life;
+      const popIn = Math.min(1, t / 0.065);
+      const fadeOut = Math.pow(Math.max(0, 1 - progress), 0.58);
+      const s = drop.baseScale * popIn * fadeOut;
+
+      scratchPos.set(drop.x0 + drop.vx * t, y, drop.z0 + drop.vz * t);
+      // 垂直方向略微拉伸，呈现灵动晶莹水滴轮廓
+      const vyNow = drop.vy - SPLASH_GRAVITY * t;
+      const stretchY = 1 + Math.min(0.45, Math.abs(vyNow) * 0.14);
+      scratchScale.set(s, s * stretchY, s);
+      scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+      mesh.setMatrixAt(i, scratchMatrix);
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+  });
+
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[geometry, material, SPLASH_POOL_SIZE]}
+      frustumCulled={false}
+      renderOrder={5}
+    />
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -314,7 +619,7 @@ function createBlockRimGeometry(): THREE.ExtrudeGeometry {
 }
 
 /* ------------------------------------------------------------------ */
-/* Shader                                                              */
+/* Shader（9 邻域平滑高度采样 + 3 层 Gerstner 涌浪 + 拍岸蕾丝泡沫）     */
 /* ------------------------------------------------------------------ */
 
 const HEIGHT_SAMPLE_GLSL = /* glsl */ `
@@ -322,7 +627,11 @@ const HEIGHT_SAMPLE_GLSL = /* glsl */ `
   uniform float uHeightTexels;
   uniform float uSimMin;
   uniform float uSimSpan;
-  uniform float uBlockSize;
+
+  float decodeHeightOnly(vec4 texel) {
+    float encoded = (texel.r * 65280.0 + texel.g * 255.0) / 65535.0;
+    return uSimMin + encoded * uSimSpan;
+  }
 
   vec2 decodeHeightSample(vec4 texel) {
     float encoded = (texel.r * 65280.0 + texel.g * 255.0) / 65535.0;
@@ -346,55 +655,157 @@ const HEIGHT_SAMPLE_GLSL = /* glsl */ `
     vec2 s11 = decodeHeightSample(texture2D(uHeight, (t11 + 0.5) * inv));
     return mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
   }
+
+  /**
+   * 9 邻域 C¹ 二次 B 样条平滑滤波（(-1,0), (+1,0), (0,-1), (0,+1) + 对角 + 中心），
+   * 返回 vec3(smoothHeight, dH/dx, dH/dz)，彻底消除跨网格法线跳变与镜面高光锯齿。
+   */
+  vec3 sampleSim9BSpline(vec2 worldXZ) {
+    vec2 uv = clamp(worldXZ / uBlockSize + 0.5, 0.0, 1.0);
+    float last = uHeightTexels - 1.0;
+    vec2 st = uv * last + 0.5;
+    vec2 base = floor(st);
+    vec2 f = fract(st);
+    float inv = 1.0 / uHeightTexels;
+
+    vec3 wx = vec3(
+      0.5 * (1.0 - f.x) * (1.0 - f.x),
+      0.5 + f.x - f.x * f.x,
+      0.5 * f.x * f.x
+    );
+    vec3 wy = vec3(
+      0.5 * (1.0 - f.y) * (1.0 - f.y),
+      0.5 + f.y - f.y * f.y,
+      0.5 * f.y * f.y
+    );
+    vec3 dwx = vec3(-(1.0 - f.x), 1.0 - 2.0 * f.x, f.x);
+    vec3 dwy = vec3(-(1.0 - f.y), 1.0 - 2.0 * f.y, f.y);
+
+    float ix0 = clamp(base.x - 1.0, 0.0, last);
+    float ix1 = clamp(base.x, 0.0, last);
+    float ix2 = clamp(base.x + 1.0, 0.0, last);
+    float iy0 = clamp(base.y - 1.0, 0.0, last);
+    float iy1 = clamp(base.y, 0.0, last);
+    float iy2 = clamp(base.y + 1.0, 0.0, last);
+
+    float h00 = decodeHeightOnly(texture2D(uHeight, (vec2(ix0, iy0) + 0.5) * inv));
+    float h10 = decodeHeightOnly(texture2D(uHeight, (vec2(ix1, iy0) + 0.5) * inv));
+    float h20 = decodeHeightOnly(texture2D(uHeight, (vec2(ix2, iy0) + 0.5) * inv));
+
+    float h01 = decodeHeightOnly(texture2D(uHeight, (vec2(ix0, iy1) + 0.5) * inv));
+    float h11 = decodeHeightOnly(texture2D(uHeight, (vec2(ix1, iy1) + 0.5) * inv));
+    float h21 = decodeHeightOnly(texture2D(uHeight, (vec2(ix2, iy1) + 0.5) * inv));
+
+    float h02 = decodeHeightOnly(texture2D(uHeight, (vec2(ix0, iy2) + 0.5) * inv));
+    float h12 = decodeHeightOnly(texture2D(uHeight, (vec2(ix1, iy2) + 0.5) * inv));
+    float h22 = decodeHeightOnly(texture2D(uHeight, (vec2(ix2, iy2) + 0.5) * inv));
+
+    float row0 = h00 * wx.x + h10 * wx.y + h20 * wx.z;
+    float row1 = h01 * wx.x + h11 * wx.y + h21 * wx.z;
+    float row2 = h02 * wx.x + h12 * wx.y + h22 * wx.z;
+
+    float drow0 = h00 * dwx.x + h10 * dwx.y + h20 * dwx.z;
+    float drow1 = h01 * dwx.x + h11 * dwx.y + h21 * dwx.z;
+    float drow2 = h02 * dwx.x + h12 * dwx.y + h22 * dwx.z;
+
+    float cellScale = last / uBlockSize;
+    float hVal = row0 * wy.x + row1 * wy.y + row2 * wy.z;
+    float dhdx = (drow0 * wy.x + drow1 * wy.y + drow2 * wy.z) * cellScale;
+    float dhdz = (row0 * dwy.x + row1 * dwy.y + row2 * dwy.z) * cellScale;
+    return vec3(hVal, dhdx, dhdz);
+  }
 `;
 
 const WATER_VERTEX = /* glsl */ `
   uniform float uTime;
+  uniform float uBlockSize;
+  uniform float uBlockHalf;
+  uniform float uBlockRadius;
 
   ${HEIGHT_SAMPLE_GLSL}
 
   varying vec3 vWorldPos;
   varying vec3 vNormalW;
   varying float vHeight;
+  varying float vGerstnerHeight;
   varying float vSimHeight;
   varying float vSimEnergy;
 
-  float baseWave(vec2 p, float t) {
-    return sin(p.x * 0.44 + t * 0.72) * 0.015
-         + sin(p.y * 0.62 - t * 0.58) * 0.012
-         + sin((p.x * 0.75 + p.y * 1.05) + t * 0.92) * 0.008
-         + sin((p.x * 1.45 - p.y * 0.65) - t * 1.25) * 0.005;
+  float sdRoundBoxV(vec2 p, vec2 halfSize, float radius) {
+    vec2 q = abs(p) - halfSize + radius;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
+  }
+
+  void addGerstnerLayer(
+    vec2 p,
+    float t,
+    vec2 dir,
+    float wavelength,
+    float steepness,
+    float amp,
+    float speed,
+    float horizMask,
+    inout vec3 disp,
+    inout vec2 gradXZ
+  ) {
+    float k = 6.2831853 / wavelength;
+    float phase = k * dot(dir, p) - speed * t;
+    float s = sin(phase);
+    float c = cos(phase);
+    float q = steepness * amp;
+    disp.x += dir.x * q * c * horizMask;
+    disp.z += dir.y * q * c * horizMask;
+    disp.y += amp * s;
+    float dslope = k * amp * c;
+    gradXZ += dir * dslope;
   }
 
   void main() {
     vec2 p = position.xz;
-    vec2 field = sampleSimField(p);
-    float sim = field.x;
-    float base = baseWave(p, uTime);
-    float height = sim + base;
 
-    float e = 0.19;
-    float simL = sampleSimField(p - vec2(e, 0.0)).x;
-    float simR = sampleSimField(p + vec2(e, 0.0)).x;
-    float simD = sampleSimField(p - vec2(0.0, e)).x;
-    float simU = sampleSimField(p + vec2(0.0, e)).x;
+    // 盒边平滑抑制横向拉扯，确保水面边缘严丝合缝贴合玻璃框
+    float border = sdRoundBoxV(p, vec2(uBlockHalf - 0.08), uBlockRadius - 0.05);
+    float horizMask = smoothstep(-0.1, -1.1, border);
 
-    // 远景涌浪法线保持克制，突出物理波动方程本身的细腻浪纹
-    float baseN = 0.24;
-    float baseL = baseWave(p - vec2(e, 0.0), uTime) * baseN;
-    float baseR = baseWave(p + vec2(e, 0.0), uTime) * baseN;
-    float baseD = baseWave(p - vec2(0.0, e), uTime) * baseN;
-    float baseU = baseWave(p + vec2(0.0, e), uTime) * baseN;
+    // 3 层滚动 Gerstner 涌浪
+    vec3 gerstnerDisp = vec3(0.0);
+    vec2 gerstnerGrad = vec2(0.0);
+    addGerstnerLayer(p, uTime, normalize(vec2(0.82, 0.57)), 8.2, 0.28, 0.024, 1.42, horizMask, gerstnerDisp, gerstnerGrad);
+    addGerstnerLayer(p, uTime, normalize(vec2(-0.64, 0.77)), 5.8, 0.24, 0.016, 1.18, horizMask, gerstnerDisp, gerstnerGrad);
+    addGerstnerLayer(p, uTime, normalize(vec2(0.28, -0.96)), 4.1, 0.20, 0.010, 1.56, horizMask, gerstnerDisp, gerstnerGrad);
 
-    float hx = ((simR - simL) + (baseR - baseL)) / (2.0 * e);
-    float hz = ((simU - simD) + (baseU - baseD)) / (2.0 * e);
+    // 顶点 9 邻域平滑高斯采样（(-1,0), (+1,0), (0,-1), (0,+1) + 对角 + 中心）
+    float e = 0.22;
+    vec2 sC  = sampleSimField(p);
+    float sL  = sampleSimField(p + vec2(-e,  0.0)).x;
+    float sR  = sampleSimField(p + vec2( e,  0.0)).x;
+    float sD  = sampleSimField(p + vec2( 0.0, -e)).x;
+    float sU  = sampleSimField(p + vec2( 0.0,  e)).x;
+    float sDL = sampleSimField(p + vec2(-e, -e)).x;
+    float sDR = sampleSimField(p + vec2( e, -e)).x;
+    float sUL = sampleSimField(p + vec2(-e,  e)).x;
+    float sUR = sampleSimField(p + vec2( e,  e)).x;
 
-    vec3 displaced = vec3(position.x, position.y + height, position.z);
+    float simSmooth = (sC.x * 4.0 + (sL + sR + sD + sU) * 2.0 + (sDL + sDR + sUL + sUR)) / 16.0;
+    float simHx = ((sR - sL) * 2.0 + (sDR - sDL) + (sUR - sUL)) / (8.0 * e);
+    float simHz = ((sU - sD) * 2.0 + (sUL - sDL) + (sUR - sDR)) / (8.0 * e);
+
+    float totalHeight = simSmooth + gerstnerDisp.y;
+    vec3 displaced = vec3(
+      position.x + gerstnerDisp.x,
+      position.y + totalHeight,
+      position.z + gerstnerDisp.z
+    );
+
     vec4 worldPosition = modelMatrix * vec4(displaced, 1.0);
     vWorldPos = worldPosition.xyz;
-    vHeight = height;
-    vSimHeight = sim;
-    vSimEnergy = field.y;
+    vHeight = totalHeight;
+    vGerstnerHeight = gerstnerDisp.y;
+    vSimHeight = simSmooth;
+    vSimEnergy = sC.y;
+
+    float hx = simHx + gerstnerGrad.x * 0.62;
+    float hz = simHz + gerstnerGrad.y * 0.62;
     vNormalW = normalize(vec3(-hx, 1.0, -hz));
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
   }
@@ -409,6 +820,8 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec3 uFoamColor;
   uniform vec3 uSkyTop;
   uniform vec3 uSkyHorizon;
+  uniform vec3 uAuroraPrimary;
+  uniform vec3 uAuroraSecondary;
   uniform vec3 uSunColor;
   uniform vec3 uLightDir;
   uniform vec2 uRippleOrigin;
@@ -417,10 +830,12 @@ const WATER_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec3 vNormalW;
   varying float vHeight;
+  varying float vGerstnerHeight;
   varying float vSimHeight;
   varying float vSimEnergy;
 
   ${TERRAIN_SAMPLE_GLSL}
+  ${HEIGHT_SAMPLE_GLSL}
 
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -450,78 +865,102 @@ const WATER_FRAGMENT = /* glsl */ `
     float land = 1.0 - smoothstep(uWaterLevel - 0.03, uWaterLevel + 0.02, groundY);
     if (land < 0.01) discard;
 
-    vec3 detail = vec3(
-      sin(p.x * 2.5 + uTime * 1.35) * 0.042
-        + sin(p.y * 3.3 - uTime * 1.1 + p.x * 0.9) * 0.022,
-      0.0,
-      cos(p.y * 2.8 - uTime * 1.2) * 0.042
-        + cos(p.x * 3.7 + uTime * 0.9 + p.y * 0.7) * 0.020
-    );
-    float fine =
-      sin(p.x * 7.4 + p.y * 5.4 - uTime * 2.2) * 0.010 +
-      sin(p.x * 8.8 - p.y * 6.8 + uTime * 1.9) * 0.007;
-    detail.x += fine;
-    detail.z += fine * 0.8;
-    detail.x += (noise2(p * 3.0 + vec2(uTime * 0.2, -uTime * 0.15)) - 0.5) * 0.048;
-    detail.z += (noise2(p * 3.0 + vec2(7.1, 2.3) + vec2(-uTime * 0.17, uTime * 0.19)) - 0.5) * 0.048;
+    // 片元级 9 邻域 C¹ B 样条平滑法线 + 丝滑微扰，消除高光锯齿与网格感
+    vec3 sim9 = sampleSim9BSpline(p);
+    vec3 baseNormal = normalize(vec3(
+      vNormalW.x * 0.35 - sim9.y * 0.65,
+      1.0,
+      vNormalW.z * 0.35 - sim9.z * 0.65
+    ));
 
-    vec3 N = normalize(vNormalW + detail);
+    vec3 detail = vec3(
+      sin(p.x * 1.9 + uTime * 1.15) * 0.022
+        + sin(p.y * 2.4 - uTime * 0.95 + p.x * 0.7) * 0.014,
+      0.0,
+      cos(p.y * 2.1 - uTime * 1.05) * 0.022
+        + cos(p.x * 2.6 + uTime * 0.85 + p.y * 0.6) * 0.013
+    );
+    detail.x += (noise2(p * 2.4 + vec2(uTime * 0.16, -uTime * 0.12)) - 0.5) * 0.024;
+    detail.z += (noise2(p * 2.4 + vec2(7.1, 2.3) + vec2(-uTime * 0.14, uTime * 0.15)) - 0.5) * 0.024;
+
+    vec3 N = normalize(baseNormal + detail);
     vec3 V = normalize(cameraPosition - vWorldPos);
     float ndv = max(dot(N, V), 0.0);
-    float F = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+    float F = 0.03 + 0.97 * pow(1.0 - ndv, 4.6);
 
+    // 清亮夜空 + 双色极光倒影
     vec3 R = reflect(-V, N);
-    vec3 skyRef = mix(uSkyHorizon, uSkyTop, smoothstep(-0.02, 0.72, R.y));
+    vec3 skyRef = mix(uSkyHorizon, uSkyTop, smoothstep(-0.04, 0.68, R.y));
+    float auroraBand = smoothstep(0.05, 0.55, R.y) * (1.0 - smoothstep(0.45, 0.88, R.y));
+    float auroraWave = 0.5 + 0.5 * sin(R.x * 4.2 + R.z * 3.1 + uTime * 0.35);
+    vec3 auroraTint = mix(uAuroraPrimary, uAuroraSecondary, auroraWave);
+    skyRef += auroraTint * auroraBand * 0.34;
+
     vec3 L = normalize(uLightDir);
-    float sunGlow = pow(max(dot(R, L), 0.0), 220.0);
-    skyRef += uSunColor * sunGlow * 0.9;
-    skyRef += uSunColor * pow(max(dot(R, L), 0.0), 22.0) * 0.14;
-    skyRef += mix(uShallowColor, uFoamColor, 0.4) * pow(1.0 - abs(R.y), 6.0) * 0.2;
+    float sunGlow = pow(max(dot(R, L), 0.0), 190.0);
+    skyRef += uSunColor * sunGlow * 0.95;
+    skyRef += uSunColor * pow(max(dot(R, L), 0.0), 20.0) * 0.14;
+    skyRef += mix(uShallowColor, uFoamColor, 0.45) * pow(1.0 - abs(R.y), 6.0) * 0.24;
 
-    float dt = smoothstep(0.0, 2.9, depth);
+    // 宝石级通透色阶：薄荷冰透 -> 蒂芙尼青绿 / 蜜桃玫瑰 -> 星海琉璃
+    float dt = smoothstep(0.0, 2.75, depth);
     vec3 color = mix(uShallowColor, uDeepColor, dt);
-    color = mix(color, uSssColor, (1.0 - smoothstep(0.0, 0.5, depth)) * 0.22);
-    color = mix(color, skyRef, clamp(F * 0.68 + 0.04, 0.0, 0.84));
+    color = mix(color, uSssColor, (1.0 - smoothstep(0.0, 0.65, depth)) * 0.32);
+    color = mix(color, skyRef, clamp(F * 0.62 + 0.06, 0.0, 0.82));
 
-    // 果冻水波峰次表面透光与波纹星点微光
-    float waveCrest = smoothstep(0.018, 0.075, vSimHeight);
-    color += uSssColor * waveCrest * 0.18;
-    color += mix(uShallowColor, uFoamColor, 0.5) * vSimEnergy * 0.16;
+    // 果冻波峰次表面散射透光与涟漪微光
+    float waveCrest = smoothstep(0.015, 0.072, max(vSimHeight, sim9.x) + max(0.0, vGerstnerHeight) * 0.65);
+    color += uSssColor * waveCrest * 0.22;
+    color += mix(uShallowColor, uFoamColor, 0.55) * vSimEnergy * 0.14;
 
+    // 丝滑布丁镜面高光：pow(dot(N, H), 220)
     vec3 H = normalize(L + V);
     float specular =
-      pow(max(dot(N, H), 0.0), 260.0) * 2.4 +
-      pow(max(dot(N, H), 0.0), 30.0) * 0.08 +
-      pow(max(dot(N, H), 0.0), 12.0) * 0.05;
+      pow(max(dot(N, H), 0.0), 220.0) * 2.25 +
+      pow(max(dot(N, H), 0.0), 28.0) * 0.09;
     color += uSunColor * specular;
 
-    float shoreBand = 1.0 - smoothstep(0.02, 0.24, depth);
-    float foamNoise = noise2(p * 8.2 + vec2(uTime * 0.18, -uTime * 0.12));
-    float foam = shoreBand * smoothstep(0.56, 0.82, foamNoise) * 0.72;
-    float crest = smoothstep(0.036, 0.095, vHeight);
-    foam += crest * smoothstep(0.42, 0.8, noise2(p * 10.5 + uTime * 0.25)) * 0.38;
-    foam = clamp(foam, 0.0, 1.0);
-    color = mix(color, uFoamColor, foam * (0.34 + uAtmosphereMix * 0.06));
+    // 1) 岸线拍岸蕾丝白沫（depth < 0.48 周期性推进退潮）
+    float shoreMask = 1.0 - smoothstep(0.02, 0.48, depth);
+    float shoreWobble = noise2(p * 3.8 + vec2(uTime * 0.16, -uTime * 0.13)) * 2.15;
+    float washWave = sin(depth * 18.0 - uTime * 2.1 + shoreWobble);
+    float washWave2 = sin(depth * 29.0 - uTime * 2.85 + shoreWobble * 1.35);
+    float laceNoise = noise2(p * 9.6 + vec2(-uTime * 0.22, uTime * 0.18));
+    float laceMask = smoothstep(0.32, 0.78, laceNoise);
 
+    float primaryWash = smoothstep(0.32, 0.88, washWave) * (0.42 + 0.58 * laceMask);
+    float thinLace = smoothstep(0.72, 0.96, washWave2) * laceMask * 0.52;
+    float beachRim = (1.0 - smoothstep(0.0, 0.11, depth)) * smoothstep(0.26, 0.72, noise2(p * 7.4 + uTime * 0.14));
+    float shoreFoam = clamp((primaryWash * 0.82 + thinLace + beachRim * 0.88) * shoreMask, 0.0, 1.0);
+
+    // 2) Gerstner 涌浪 + 激浪波峰珍珠白沫
+    float crestSignal = smoothstep(0.026, 0.072, vGerstnerHeight + max(0.0, sim9.x) * 0.85);
+    float crestFoam = crestSignal * smoothstep(0.38, 0.8, noise2(p * 8.6 + uTime * 0.22)) * 0.46;
+
+    float foam = clamp(shoreFoam + crestFoam, 0.0, 1.0);
+    color = mix(color, uFoamColor, foam * (0.48 + uAtmosphereMix * 0.08));
+
+    // 点击扩散涟漪微光
     float rippleGlow = 0.0;
     float rippleElapsed = uTime - uRippleTime;
     if (rippleElapsed > 0.0 && rippleElapsed < 4.5) {
       float ringDistance = distance(p, uRippleOrigin);
-      float ring = sin(ringDistance * 2.8 - rippleElapsed * 5.2);
+      float ring = sin(ringDistance * 2.6 - rippleElapsed * 4.8);
       rippleGlow =
-        smoothstep(0.55, 1.0, ring) *
-        exp(-rippleElapsed * 0.85) *
+        smoothstep(0.58, 1.0, ring) *
+        exp(-rippleElapsed * 0.82) *
         exp(-ringDistance * 0.12);
     }
-    color += mix(uShallowColor, uFoamColor, 0.5) * rippleGlow * 0.32;
+    color += mix(uShallowColor, uFoamColor, 0.6) * rippleGlow * 0.34;
 
     float blockFoam = smoothstep(-0.12, 0.0, border);
-    color = mix(color, uFoamColor, blockFoam * 0.08);
+    color = mix(color, uFoamColor, blockFoam * 0.12);
 
-    float alpha = mix(0.10, 0.44, smoothstep(0.0, 2.8, depth));
-    alpha = mix(alpha, 0.85, F * 0.62);
-    alpha = mix(alpha, 0.92, foam * 0.35);
-    alpha = clamp(alpha, 0.10, 0.92);
+    // 极透果冻透明度：极浅滩 0.07 -> 深海 0.38 -> 菲涅尔掠射 0.82
+    float baseAlpha = mix(0.07, 0.38, smoothstep(0.32, 2.75, depth));
+    float alpha = mix(baseAlpha, 0.82, clamp(F * 0.82, 0.0, 1.0));
+    alpha = mix(alpha, 0.90, foam * 0.48);
+    alpha = clamp(alpha, 0.07, 0.90);
 
     gl_FragColor = vec4(color, alpha * blockEdge * land);
     #include <tonemapping_fragment>
@@ -563,23 +1002,24 @@ const WALL_FRAGMENT = /* glsl */ `
 
     float columnMix = smoothstep(0.18, 2.9, vColumn);
     float depthRatio = clamp((uWaterLevel - vWorldPos.y) / max(vColumn, 0.01), 0.0, 1.0);
-    vec3 color = mix(uShallowColor, uSssColor, 0.22 + depthRatio * 0.18);
-    color = mix(color, uDeepColor, smoothstep(0.24, 1.0, depthRatio) * 0.85);
-    color = mix(uShallowColor, color, 0.32 + columnMix * 0.6);
+    vec3 color = mix(uShallowColor, uSssColor, 0.28 + (1.0 - depthRatio) * 0.22);
+    color = mix(color, uDeepColor, smoothstep(0.28, 1.0, depthRatio) * 0.78);
+    color = mix(uShallowColor, color, 0.3 + columnMix * 0.62);
 
     vec3 N = normalize(vNormalW);
     vec3 V = normalize(cameraPosition - vWorldPos);
     float fresnel = pow(1.0 - abs(dot(N, V)), 3.0);
-    color = mix(color, uSkyTop, fresnel * 0.2);
+    color = mix(color, uSkyTop, fresnel * 0.16);
+    color += uSssColor * fresnel * 0.18;
 
     float shimmer =
-      0.5 + 0.5 * sin(vWorldPos.y * 19.0 + uTime * 1.2 + vWorldPos.x * 0.7);
-    color += mix(uShallowColor, uFoamColor, 0.4) * pow(shimmer, 9.0) * 0.08;
+      0.5 + 0.5 * sin(vWorldPos.y * 17.0 + uTime * 1.25 + vWorldPos.x * 0.65);
+    color += mix(uShallowColor, uFoamColor, 0.45) * pow(shimmer, 8.0) * 0.12;
 
-    float alpha = mix(0.10, 0.30, columnMix) * mix(0.85, 1.15, depthRatio);
-    alpha = mix(alpha, alpha + 0.13, fresnel);
-    alpha = mix(alpha, alpha + 0.08, uAtmosphereMix * 0.3);
-    gl_FragColor = vec4(color, clamp(alpha, 0.08, 0.58));
+    float alpha = mix(0.11, 0.30, columnMix) * mix(0.84, 1.12, depthRatio);
+    alpha = mix(alpha, alpha + 0.14, fresnel);
+    alpha = mix(alpha, alpha + 0.06, uAtmosphereMix * 0.3);
+    gl_FragColor = vec4(color, clamp(alpha, 0.09, 0.56));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -614,16 +1054,18 @@ const CAUSTIC_FRAGMENT = /* glsl */ `
     float a = sin(q.x * 2.4 + t * 0.8) + sin(q.y * 2.8 - t * 0.7);
     float b = sin((q.x + q.y) * 2.0 + t * 0.65) + sin((q.x - q.y) * 2.2 - t * 0.55);
     float v = abs(a) + abs(b);
-    return pow(max(0.0, 1.0 - v * 0.33), 4.0);
+    return pow(max(0.0, 1.0 - v * 0.33), 3.6);
   }
 
   void main() {
     float depth = uWaterLevel - vGroundY;
     if (depth < 0.01) discard;
-    float c = caustic(vWorldPos.xz * 3.0, uTime * 0.3);
-    float fade = smoothstep(0.0, 0.18, depth) * (1.0 - smoothstep(2.6, 3.6, depth));
-    vec3 color = mix(uCoolColor, uWarmColor, uAtmosphereMix * 0.5);
-    gl_FragColor = vec4(color * c * fade * 0.13, 1.0);
+    float c1 = caustic(vWorldPos.xz * 2.9, uTime * 0.32);
+    float c2 = caustic(vWorldPos.xz * 4.2 + vec2(3.7, -2.1), -uTime * 0.24);
+    float c = c1 * 0.72 + c2 * 0.38;
+    float fade = smoothstep(0.0, 0.16, depth) * (1.0 - smoothstep(2.8, 3.8, depth));
+    vec3 color = mix(uCoolColor, uWarmColor, uAtmosphereMix * 0.52);
+    gl_FragColor = vec4(color * c * fade * 0.22, 1.0);
     #include <colorspace_fragment>
   }
 `;
@@ -638,6 +1080,8 @@ export default function JellySea() {
     (state) => state.controls as ({ enableRotate?: boolean } & object) | null,
   );
   const palette = useMemo(createDampedPalette, []);
+  const splashDropletColor = useMemo(() => new THREE.Color('#F2FFFE'), []);
+  const splashDropletEmissive = useMemo(() => new THREE.Color('#B8FFF4'), []);
 
   const seaSim = useMemo(createSeaSimState, []);
   const heightTexture = useMemo(() => {
@@ -682,6 +1126,8 @@ export default function JellySea() {
       uFoamColor: { value: new THREE.Color() },
       uSkyTop: { value: new THREE.Color() },
       uSkyHorizon: { value: new THREE.Color() },
+      uAuroraPrimary: { value: new THREE.Color() },
+      uAuroraSecondary: { value: new THREE.Color() },
       uSunColor: { value: new THREE.Color() },
       uLightDir: { value: new THREE.Vector3(0.42, 0.78, 0.46).normalize() },
       uRippleOrigin: { value: new THREE.Vector2(8.4, -0.8) },
@@ -708,7 +1154,7 @@ export default function JellySea() {
       uTime: { value: 0 },
       uAtmosphereMix: { value: 0 },
       uWaterLevel: { value: WATER_LEVEL },
-      uCoolColor: { value: new THREE.Color('#9EFFEB') },
+      uCoolColor: { value: new THREE.Color('#B8FFF4') },
       uWarmColor: { value: new THREE.Color('#FFD875') },
     }),
     [],
@@ -760,14 +1206,14 @@ export default function JellySea() {
   const rimMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: '#DDF8F2',
-        roughness: 0.16,
+        color: '#E6FFFA',
+        roughness: 0.14,
         metalness: 0,
         transparent: true,
-        opacity: 0.62,
+        opacity: 0.64,
         clearcoat: 1,
         clearcoatRoughness: 0.08,
-        envMapIntensity: 1.15,
+        envMapIntensity: 1.2,
         depthWrite: false,
       }),
     [],
@@ -776,14 +1222,14 @@ export default function JellySea() {
   const bottomRimMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: '#8FE4D8',
-        roughness: 0.18,
+        color: '#9CF4E8',
+        roughness: 0.16,
         metalness: 0,
         transparent: true,
-        opacity: 0.46,
+        opacity: 0.48,
         clearcoat: 1,
         clearcoatRoughness: 0.1,
-        envMapIntensity: 1.05,
+        envMapIntensity: 1.1,
         depthWrite: false,
       }),
     [],
@@ -794,9 +1240,16 @@ export default function JellySea() {
   const dragStateRef = useRef({
     active: false,
     pointerId: -1,
+    startClientX: 0,
+    startClientY: 0,
+    maxDragPx: 0,
+    stirred: false,
+    downX: 0,
+    downZ: 0,
     lastX: 0,
     lastZ: 0,
     lastTimeMs: 0,
+    lastSplashMs: 0,
     lastHoverMs: 0,
     lastHoverX: 0,
     lastHoverZ: 0,
@@ -808,26 +1261,77 @@ export default function JellySea() {
   }, [controls]);
 
   useEffect(() => {
-    const releaseDrag = () => {
-      if (!dragStateRef.current.active) {
+    const finishPointerGesture = (event: PointerEvent, allowTap: boolean) => {
+      const drag = dragStateRef.current;
+      if (!drag.active) {
         return;
       }
-      dragStateRef.current.active = false;
-      dragStateRef.current.pointerId = -1;
+      if (drag.pointerId !== -1 && event.pointerId !== drag.pointerId) {
+        return;
+      }
+
+      const movedPx = Math.max(
+        drag.maxDragPx,
+        Math.hypot(event.clientX - drag.startClientX, event.clientY - drag.startClientY),
+      );
+      const shouldFireTap = allowTap && movedPx < TAP_DRAG_THRESHOLD_PX && !drag.stirred;
+      const tapX = drag.downX;
+      const tapZ = drag.downZ;
+
+      drag.active = false;
+      drag.pointerId = -1;
+      drag.stirred = false;
+
+      const ctrl = controlsRef.current;
+      if (ctrl && 'enableRotate' in ctrl) {
+        ctrl.enableRotate = true;
+      }
+
+      if (shouldFireTap) {
+        const elapsed = surfaceUniforms.uTime.value as number;
+        triggerSeaRipple(tapX, tapZ, elapsed);
+        playWaterPlop(0.9);
+      }
+    };
+
+    const onWindowPointerUp = (event: PointerEvent) => {
+      finishPointerGesture(event, true);
+    };
+
+    const onWindowPointerCancel = (event: PointerEvent) => {
+      finishPointerGesture(event, false);
+    };
+
+    // 双指捏合缩放时立刻让出旋转锁
+    const onWindowPointerDown = (event: PointerEvent) => {
+      const drag = dragStateRef.current;
+      if (drag.active && event.pointerId !== drag.pointerId) {
+        drag.active = false;
+        drag.pointerId = -1;
+        drag.stirred = false;
+        const ctrl = controlsRef.current;
+        if (ctrl && 'enableRotate' in ctrl) {
+          ctrl.enableRotate = true;
+        }
+      }
+    };
+
+    window.addEventListener('pointerdown', onWindowPointerDown, { passive: true });
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerCancel);
+    return () => {
+      window.removeEventListener('pointerdown', onWindowPointerDown);
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onWindowPointerCancel);
+      const drag = dragStateRef.current;
+      drag.active = false;
+      drag.pointerId = -1;
       const ctrl = controlsRef.current;
       if (ctrl && 'enableRotate' in ctrl) {
         ctrl.enableRotate = true;
       }
     };
-
-    window.addEventListener('pointerup', releaseDrag);
-    window.addEventListener('pointercancel', releaseDrag);
-    return () => {
-      window.removeEventListener('pointerup', releaseDrag);
-      window.removeEventListener('pointercancel', releaseDrag);
-      releaseDrag();
-    };
-  }, []);
+  }, [surfaceUniforms]);
 
   useEffect(() => {
     return () => {
@@ -864,22 +1368,21 @@ export default function JellySea() {
     const safeDelta = Math.min(delta, 0.08);
     const mix = dampPalette(palette, atmosphereMode, safeDelta, 1.55);
 
-    // 1. 消费外部/拖拽波源队列，注入物理高度场
+    // 1. 消费外部/拖拽波源队列，注入高斯核物理高度场
     drainSeaDrops(pendingDropScratch);
     for (let index = 0; index < pendingDropScratch.length; index += 1) {
       const drop = pendingDropScratch[index];
-      const heightDelta = 0.022 + drop.strength * 0.088;
-      addDropToSim(seaSim, drop.x, drop.z, heightDelta, drop.radius);
+      const impulseDelta = 0.02 + drop.strength * 0.082;
+      addDropToSim(seaSim, drop.x, drop.z, impulseDelta, drop.radius);
     }
 
-    // 2. 持续轻柔环境微浪，使无人操作时果冻海依然微微呼吸
+    // 2. 持续轻柔环境微浪，无人操作时果冻海依然柔和呼吸
     seaSim.ambientTimer -= safeDelta;
     if (seaSim.ambientTimer <= 0) {
-      seaSim.ambientTimer = 1.45 + Math.random() * 1.95;
+      seaSim.ambientTimer = 1.5 + Math.random() * 1.9;
       const openCount = seaSim.openWaterCells.length;
       if (openCount > 0) {
-        const cellIdx =
-          seaSim.openWaterCells[Math.floor(Math.random() * openCount)];
+        const cellIdx = seaSim.openWaterCells[Math.floor(Math.random() * openCount)];
         const ix = cellIdx % SEA_GRID;
         const iz = Math.floor(cellIdx / SEA_GRID);
         const ax = -BLOCK_HALF + (ix / (SEA_GRID - 1)) * BLOCK_SIZE;
@@ -888,8 +1391,8 @@ export default function JellySea() {
           seaSim,
           ax,
           az,
-          0.018 + Math.random() * 0.018,
-          0.85 + Math.random() * 0.35,
+          0.016 + Math.random() * 0.016,
+          0.9 + Math.random() * 0.3,
         );
       }
     }
@@ -916,6 +1419,8 @@ export default function JellySea() {
     (surfaceUniforms.uFoamColor.value as THREE.Color).copy(palette.foam);
     (surfaceUniforms.uSkyTop.value as THREE.Color).copy(palette.skyTop);
     (surfaceUniforms.uSkyHorizon.value as THREE.Color).copy(palette.skyHorizon);
+    (surfaceUniforms.uAuroraPrimary.value as THREE.Color).copy(palette.auroraPrimary);
+    (surfaceUniforms.uAuroraSecondary.value as THREE.Color).copy(palette.auroraSecondary);
     (surfaceUniforms.uSunColor.value as THREE.Color).copy(palette.warmAccent);
     (surfaceUniforms.uRippleOrigin.value as THREE.Vector2).set(ripple.x, ripple.z);
     surfaceUniforms.uRippleTime.value = ripple.time;
@@ -933,7 +1438,11 @@ export default function JellySea() {
     (causticUniforms.uCoolColor.value as THREE.Color).copy(palette.jellySss);
     (causticUniforms.uWarmColor.value as THREE.Color).copy(palette.warmAccent);
 
+    splashDropletColor.copy(palette.foam).lerp(WHITE, 0.35);
+    splashDropletEmissive.copy(palette.jellySss);
+
     rimMaterial.color.copy(palette.foam).lerp(WHITE, 0.35);
+    bottomRimMaterial.color.copy(palette.jellySss).lerp(WHITE, 0.15);
   });
 
   const isVisibleWaterHit = (event: ThreeEvent<PointerEvent>): boolean => {
@@ -970,6 +1479,12 @@ export default function JellySea() {
     const drag = dragStateRef.current;
     drag.active = true;
     drag.pointerId = event.pointerId;
+    drag.startClientX = event.nativeEvent.clientX;
+    drag.startClientY = event.nativeEvent.clientY;
+    drag.maxDragPx = 0;
+    drag.stirred = false;
+    drag.downX = x;
+    drag.downZ = z;
     drag.lastX = x;
     drag.lastZ = z;
     drag.lastTimeMs = now;
@@ -977,12 +1492,6 @@ export default function JellySea() {
     if (controls && 'enableRotate' in controls) {
       controls.enableRotate = false;
     }
-
-    const elapsed = surfaceUniforms.uTime.value as number;
-    seaRippleSignal.current.x = x;
-    seaRippleSignal.current.z = z;
-    seaRippleSignal.current.time = elapsed;
-    injectSeaDisturbance(x, z, 0.95, 0.92, elapsed);
   };
 
   const handlePointerMove = (event: ThreeEvent<PointerEvent>) => {
@@ -995,24 +1504,54 @@ export default function JellySea() {
       if (event.pointerId !== drag.pointerId) {
         return;
       }
+
+      const movedPx = Math.hypot(
+        event.nativeEvent.clientX - drag.startClientX,
+        event.nativeEvent.clientY - drag.startClientY,
+      );
+      if (movedPx > drag.maxDragPx) {
+        drag.maxDragPx = movedPx;
+      }
+
+      if (drag.maxDragPx < TAP_DRAG_THRESHOLD_PX) {
+        return;
+      }
+
       if (blockSDF(x, z, 0.04) > 0 || terrainHeightAt(x, z) > WATER_LEVEL - 0.02) {
         return;
       }
       event.stopPropagation();
 
+      if (!drag.stirred) {
+        drag.stirred = true;
+        seaRippleSignal.current.x = x;
+        seaRippleSignal.current.z = z;
+        seaRippleSignal.current.time = elapsed;
+        injectSeaDisturbance(drag.downX, drag.downZ, 0.72, 0.94, elapsed);
+        playWaterPlop(0.75);
+      }
+
       const dist = Math.hypot(x - drag.lastX, z - drag.lastZ);
       const dtMs = now - drag.lastTimeMs;
-      if (dist >= 0.28 || dtMs >= 52) {
-        if (dist > 0.72) {
+      if (dist >= 0.24 || dtMs >= 46) {
+        if (dist > 0.65) {
           injectSeaDisturbance(
             (drag.lastX + x) * 0.5,
             (drag.lastZ + z) * 0.5,
-            0.46,
-            0.74,
+            0.48,
+            0.86,
             elapsed,
           );
         }
-        injectSeaDisturbance(x, z, 0.64, 0.82, elapsed);
+        injectSeaDisturbance(x, z, 0.66, 0.92, elapsed);
+        playWaterPlop(0.54);
+
+        const depth = WATER_LEVEL - terrainHeightAt(x, z);
+        if (depth < 0.95 && now - drag.lastSplashMs > 180) {
+          triggerShoreSplash(x, z, 0.68);
+          drag.lastSplashMs = now;
+        }
+
         drag.lastX = x;
         drag.lastZ = z;
         drag.lastTimeMs = now;
@@ -1020,7 +1559,7 @@ export default function JellySea() {
       return;
     }
 
-    // 桌面鼠标轻滑海面时补一点细微涟漪（不锁相机、不惊散鱼群）
+    // 桌面端无按键轻滑开阔海面时补细腻微涟漪（不锁相机、不惊散鱼群）
     if (
       event.nativeEvent.buttons === 0 &&
       event.nativeEvent.pointerType === 'mouse' &&
@@ -1029,22 +1568,11 @@ export default function JellySea() {
     ) {
       const hoverDist = Math.hypot(x - drag.lastHoverX, z - drag.lastHoverZ);
       if (hoverDist >= 0.35) {
-        injectSeaDisturbance(x, z, 0.14, 0.58, elapsed);
+        injectSeaDisturbance(x, z, 0.14, 0.72, elapsed);
         drag.lastHoverMs = now;
         drag.lastHoverX = x;
         drag.lastHoverZ = z;
       }
-    }
-  };
-
-  const handlePointerUp = () => {
-    if (!dragStateRef.current.active) {
-      return;
-    }
-    dragStateRef.current.active = false;
-    dragStateRef.current.pointerId = -1;
-    if (controls && 'enableRotate' in controls) {
-      controls.enableRotate = true;
     }
   };
 
@@ -1066,7 +1594,11 @@ export default function JellySea() {
         renderOrder={4}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
+      />
+
+      <ShoreSplashes
+        dropletColor={splashDropletColor}
+        dropletEmissive={splashDropletEmissive}
       />
 
       <mesh
