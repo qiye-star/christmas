@@ -25,6 +25,7 @@ import {
   blockSDF,
   terrainHeightAt,
 } from './seabedField';
+import { sampleOceanWaveAt } from './oceanWaves';
 
 const SCATTER_RADIUS = 4.0;
 const HIDDEN_BOTTLE_X = 9.4;
@@ -2265,19 +2266,21 @@ function FloatingIceFloes() {
     const excitement = tapAnimRef.current;
 
     if (floe1Ref.current) {
-      const rockExtra = Math.sin(elapsed * 8.5) * excitement * 0.08;
+      const wave1 = sampleOceanWaveAt(-8.8, 7.6, elapsed);
+      const rockExtra = Math.sin(elapsed * 8.5) * excitement * 0.1;
       floe1Ref.current.position.y =
-        WATER_LEVEL + Math.sin(elapsed * 1.35 + 0.4) * 0.032 - excitement * 0.025;
-      floe1Ref.current.rotation.x = Math.sin(elapsed * 1.1) * 0.045 + rockExtra;
-      floe1Ref.current.rotation.z = Math.cos(elapsed * 0.95 + 0.7) * 0.042;
-      floe1Ref.current.rotation.y = 0.52 + Math.sin(elapsed * 0.22) * 0.06;
+        WATER_LEVEL + wave1.y * 0.92 + 0.02 - excitement * 0.03;
+      floe1Ref.current.rotation.x = THREE.MathUtils.clamp(wave1.slopeZ * 0.65, -0.26, 0.26) + rockExtra;
+      floe1Ref.current.rotation.z = THREE.MathUtils.clamp(-wave1.slopeX * 0.65, -0.26, 0.26);
+      floe1Ref.current.rotation.y = 0.52 + Math.sin(elapsed * 0.28) * 0.08;
     }
 
     if (floe2Ref.current) {
-      floe2Ref.current.position.y = WATER_LEVEL + Math.sin(elapsed * 1.42 + 2.5) * 0.03;
-      floe2Ref.current.rotation.x = Math.cos(elapsed * 1.05 + 1.2) * 0.042;
-      floe2Ref.current.rotation.z = Math.sin(elapsed * 0.9 + 2.1) * 0.048;
-      floe2Ref.current.rotation.y = -0.35 + Math.cos(elapsed * 0.2) * 0.05;
+      const wave2 = sampleOceanWaveAt(9.8, -6.2, elapsed);
+      floe2Ref.current.position.y = WATER_LEVEL + wave2.y * 0.92 + 0.02;
+      floe2Ref.current.rotation.x = THREE.MathUtils.clamp(wave2.slopeZ * 0.68, -0.28, 0.28);
+      floe2Ref.current.rotation.z = THREE.MathUtils.clamp(-wave2.slopeX * 0.68, -0.28, 0.28);
+      floe2Ref.current.rotation.y = -0.35 + Math.cos(elapsed * 0.24) * 0.07;
     }
 
     if (penguinBodyRef.current) {

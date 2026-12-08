@@ -27,33 +27,33 @@ const NOTE_FREQ = {
 } as const;
 
 const PHASE1_ARP: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
-  { time: 0.06, freq: NOTE_FREQ.C5, gain: 0.14, decay: 1.05 },
-  { time: 0.25, freq: NOTE_FREQ.D5, gain: 0.14, decay: 1.05 },
-  { time: 0.44, freq: NOTE_FREQ.E5, gain: 0.15, decay: 1.1 },
-  { time: 0.64, freq: NOTE_FREQ.G5, gain: 0.15, decay: 1.15 },
-  { time: 0.84, freq: NOTE_FREQ.A5, gain: 0.16, decay: 1.2 },
-  { time: 1.04, freq: NOTE_FREQ.C6, gain: 0.17, decay: 1.25 },
-  { time: 1.24, freq: NOTE_FREQ.D6, gain: 0.17, decay: 1.3 },
-  { time: 1.44, freq: NOTE_FREQ.E6, gain: 0.18, decay: 1.35 },
-  { time: 1.64, freq: NOTE_FREQ.G6, gain: 0.19, decay: 1.45 },
+  { time: 0.08, freq: NOTE_FREQ.C5, gain: 0.14, decay: 1.1 },
+  { time: 0.34, freq: NOTE_FREQ.D5, gain: 0.14, decay: 1.1 },
+  { time: 0.6, freq: NOTE_FREQ.E5, gain: 0.15, decay: 1.15 },
+  { time: 0.86, freq: NOTE_FREQ.G5, gain: 0.15, decay: 1.2 },
+  { time: 1.12, freq: NOTE_FREQ.A5, gain: 0.16, decay: 1.25 },
+  { time: 1.38, freq: NOTE_FREQ.C6, gain: 0.17, decay: 1.3 },
+  { time: 1.64, freq: NOTE_FREQ.D6, gain: 0.17, decay: 1.35 },
+  { time: 1.9, freq: NOTE_FREQ.E6, gain: 0.18, decay: 1.4 },
+  { time: 2.16, freq: NOTE_FREQ.G6, gain: 0.19, decay: 1.5 },
 ];
 
 const PHASE2_CHORD: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
-  { time: 1.84, freq: NOTE_FREQ.C6, gain: 0.19, decay: 2.2 },
-  { time: 1.87, freq: NOTE_FREQ.G6, gain: 0.16, decay: 2.35 },
-  { time: 1.9, freq: NOTE_FREQ.C7, gain: 0.13, decay: 2.5 },
+  { time: 2.38, freq: NOTE_FREQ.C6, gain: 0.2, decay: 2.4 },
+  { time: 2.41, freq: NOTE_FREQ.G6, gain: 0.17, decay: 2.55 },
+  { time: 2.45, freq: NOTE_FREQ.C7, gain: 0.14, decay: 2.7 },
 ];
 
 const PHASE3_SPARKLES: ReadonlyArray<{ time: number; freq: number; gain: number; decay: number }> = [
-  { time: 2.58, freq: NOTE_FREQ.G6, gain: 0.085, decay: 1.1 },
-  { time: 2.8, freq: NOTE_FREQ.E6, gain: 0.08, decay: 1.15 },
-  { time: 3.04, freq: NOTE_FREQ.D6, gain: 0.075, decay: 1.15 },
-  { time: 3.28, freq: NOTE_FREQ.C6, gain: 0.08, decay: 1.2 },
-  { time: 3.52, freq: NOTE_FREQ.A5, gain: 0.07, decay: 1.25 },
-  { time: 3.76, freq: NOTE_FREQ.G5, gain: 0.07, decay: 1.3 },
-  { time: 4.0, freq: NOTE_FREQ.E5, gain: 0.065, decay: 1.35 },
-  { time: 4.22, freq: NOTE_FREQ.C6, gain: 0.075, decay: 1.55 },
-  { time: 4.44, freq: NOTE_FREQ.G6, gain: 0.065, decay: 1.65 },
+  { time: 3.55, freq: NOTE_FREQ.G6, gain: 0.085, decay: 1.15 },
+  { time: 3.82, freq: NOTE_FREQ.E6, gain: 0.08, decay: 1.2 },
+  { time: 4.1, freq: NOTE_FREQ.D6, gain: 0.075, decay: 1.2 },
+  { time: 4.38, freq: NOTE_FREQ.C6, gain: 0.08, decay: 1.25 },
+  { time: 4.66, freq: NOTE_FREQ.A5, gain: 0.07, decay: 1.3 },
+  { time: 4.94, freq: NOTE_FREQ.G5, gain: 0.07, decay: 1.35 },
+  { time: 5.22, freq: NOTE_FREQ.E5, gain: 0.065, decay: 1.4 },
+  { time: 5.5, freq: NOTE_FREQ.C6, gain: 0.075, decay: 1.6 },
+  { time: 5.78, freq: NOTE_FREQ.G6, gain: 0.065, decay: 1.75 },
 ];
 
 const TAP_CHIME_MOTIFS: ReadonlyArray<readonly number[]> = [

@@ -24,6 +24,7 @@ import CrystalBridge from './landmarks/CrystalBridge';
 import HiddenBottle from './landmarks/HiddenBottle';
 import Traveler from './navigation/Traveler';
 import CameraRig, { INTRO_START_CAMERA_POS, OVERVIEW_PRESET } from './CameraRig';
+import ChristmasTreeStage3D from '../scenes/ChristmasTreeStage3D';
 
 let cachedWebGLSupport: boolean | null = null;
 
@@ -495,10 +496,13 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
     onFatal();
   };
 
+  const isTreeTheater = activeScene === 'tree';
+  const canvasDormant = activeScene !== null && !isTreeTheater;
+
   return (
     <CanvasErrorBoundary onError={handleFatal}>
       <Canvas
-        frameloop={activeScene ? 'demand' : 'always'}
+        frameloop={canvasDormant ? 'demand' : 'always'}
         dpr={[1, 2]}
         shadows="soft"
         gl={{ antialias: true, powerPreference: 'high-performance' }}
@@ -507,36 +511,42 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
           gl.toneMappingExposure = 0.95;
           gl.shadowMap.type = THREE.PCFSoftShadowMap;
         }}
-        className={`h-full w-full ${activeScene !== null ? 'pointer-events-none' : ''}`}
+        className={`h-full w-full ${canvasDormant ? 'pointer-events-none' : ''}`}
       >
-        <color attach="background" args={['#060814']} />
-        <fog attach="fog" args={['#0A1026', 52, 104]} />
+        {isTreeTheater ? (
+          <ChristmasTreeStage3D />
+        ) : (
+          <>
+            <color attach="background" args={['#060814']} />
+            <fog attach="fog" args={['#0A1026', 52, 104]} />
 
-        <ProceduralEnvironment />
-        <SceneLights />
-        <AuroraSky />
-        <WeatherEffects />
-        <JellySea />
-        <IslandTerrain />
-        <IceSoilWall />
-        <UndersideCavern />
-        <CrystalBridge />
-        <HiddenBottle />
-        <Traveler />
-        <SnowParticles />
-        <CameraRig />
+            <ProceduralEnvironment />
+            <SceneLights />
+            <AuroraSky />
+            <WeatherEffects />
+            <JellySea />
+            <IslandTerrain />
+            <IceSoilWall />
+            <UndersideCavern />
+            <CrystalBridge />
+            <HiddenBottle />
+            <Traveler />
+            <SnowParticles />
+            <CameraRig />
+
+            <EffectComposer multisampling={0}>
+              <Bloom
+                luminanceThreshold={0.88}
+                luminanceSmoothing={0.28}
+                intensity={0.46}
+                mipmapBlur
+              />
+              <Vignette eskil={false} offset={0.22} darkness={0.72} />
+            </EffectComposer>
+          </>
+        )}
 
         <WebGLContextGuard onContextLost={handleFatal} />
-
-        <EffectComposer multisampling={0}>
-          <Bloom
-            luminanceThreshold={0.88}
-            luminanceSmoothing={0.28}
-            intensity={0.46}
-            mipmapBlur
-          />
-          <Vignette eskil={false} offset={0.22} darkness={0.72} />
-        </EffectComposer>
       </Canvas>
     </CanvasErrorBoundary>
   );

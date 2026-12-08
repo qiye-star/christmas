@@ -17,7 +17,8 @@ import { PATH_NODES, findPath } from '../navigation/pathGraph';
 import type { LandmarkId } from '../navigation/pathGraph';
 import { travelerRuntimePosition, useIslandStore } from '../../state/useIslandStore';
 import { triggerSeaRipple } from './seaRipple';
-import { createSeabedTerrainGeometry, terrainHeightAt } from './seabedField';
+import { createSeabedTerrainGeometry, terrainHeightAt, WATER_LEVEL } from './seabedField';
+import { sampleOceanWaveAt } from './oceanWaves';
 import { createClayPineGeometries } from '../geometry/pineGeometry';
 import { createRoundedSlabGeometry } from '../geometry/roundedSlabGeometry';
 
@@ -1176,10 +1177,11 @@ function PaperBoat() {
     rockPulseRef.current = Math.max(0, rockPulseRef.current - safeDelta * 1.4);
     const rockExtra = Math.sin(elapsed * 8) * rockPulseRef.current * 0.16;
 
-    boat.position.y = -0.1 + Math.sin(elapsed * 1.65) * 0.045;
-    boat.rotation.z = Math.sin(elapsed * 1.3 + 0.4) * 0.06 + rockExtra;
-    boat.rotation.x = Math.cos(elapsed * 1.1) * 0.04;
-    boat.rotation.y = -0.45 + Math.sin(elapsed * 0.45) * 0.12;
+    const wave = sampleOceanWaveAt(9.2, 2.2, elapsed);
+    boat.position.y = WATER_LEVEL + wave.y * 0.96 + 0.06;
+    boat.rotation.z = THREE.MathUtils.clamp(-wave.slopeX * 0.88, -0.34, 0.34) + rockExtra;
+    boat.rotation.x = THREE.MathUtils.clamp(wave.slopeZ * 0.88, -0.34, 0.34);
+    boat.rotation.y = -0.45 + Math.sin(elapsed * 0.52) * 0.14;
   });
 
   return (
@@ -1321,29 +1323,107 @@ function GiftBoxes({ onSelect }: { onSelect?: (event: ThreeEvent<MouseEvent>) =>
   );
 }
 
+/**
+ * 3D 大地图主地标圣诞树：恢复上一版辨识度极高的「粉金流光粒子水晶圣诞树」造型
+ * （完全区别于周围黏土雪松，无照片拍立得；与全屏粉金 2 万粒子剧场视觉一脉相承）。
+ */
 function MiniatureHubTree() {
   const starRef = useRef<THREE.Group>(null);
-  const motesRef = useRef<THREE.Points>(null);
+  const particlesRef = useRef<THREE.Points>(null);
+  const ringRef = useRef<THREE.Mesh>(null);
+  const ribbonsRef = useRef<THREE.Group>(null);
 
-  const clayPine = useMemo(createClayPineGeometries, []);
-  const ribbonGeometry = useMemo(() => {
-    const points: THREE.Vector3[] = [];
-    const turns = 4.2;
-    const count = 88;
-    for (let i = 0; i <= count; i += 1) {
-      const t = i / count;
-      const angle = t * Math.PI * 2 * turns;
-      const radius = THREE.MathUtils.lerp(1.36, 0.14, Math.pow(t, 0.88));
-      const y = THREE.MathUtils.lerp(0.55, 3.32, t);
-      points.push(new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius));
+  const { particleGeo, ornaments } = useMemo(() => {
+    const count = 1150;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const palette = [
+      new THREE.Color('#FF6BB5').multiplyScalar(1.35),
+      new THREE.Color('#FFA8D8').multiplyScalar(1.3),
+      new THREE.Color('#FFE094').multiplyScalar(1.4),
+      new THREE.Color('#FFF4FA').multiplyScalar(1.45),
+      new THREE.Color('#FF88C8').multiplyScalar(1.3),
+    ];
+
+    let seed = 20271225;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x1_0000_0000;
+    };
+
+    for (let i = 0; i < count; i += 1) {
+      const isSpiral = i < 340;
+      const t = isSpiral ? i / 340 : Math.pow(rand(), 0.72);
+      const y = 0.28 + t * 3.55;
+      const tierWave = 1 + 0.13 * Math.sin(t * Math.PI * 14);
+      const maxR = Math.pow(1 - t, 0.86) * 1.48 * tierWave;
+
+      let r: number;
+      let angle: number;
+      if (isSpiral) {
+        const strand = i % 2;
+        angle = t * Math.PI * 2 * 5.2 + strand * Math.PI;
+        r = maxR * 1.04 + (rand() - 0.5) * 0.05;
+      } else {
+        angle = rand() * Math.PI * 2;
+        r = maxR * (0.42 + 0.58 * Math.sqrt(rand()));
+      }
+
+      positions[i * 3] = Math.cos(angle) * r;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = Math.sin(angle) * r;
+
+      const c = isSpiral
+        ? i % 2 === 0
+          ? palette[2]
+          : palette[3]
+        : palette[Math.floor(rand() * palette.length)];
+      colors[i * 3] = c.r;
+      colors[i * 3 + 1] = c.g;
+      colors[i * 3 + 2] = c.b;
     }
-    return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 96, 0.026, 6, false);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+    const ornList: Array<{ pos: [number, number, number]; color: string; size: number }> = [];
+    const ornColors = ['#FFE08A', '#FF78BE', '#FFF5FA', '#FFB2DC'];
+    for (let j = 0; j < 26; j += 1) {
+      const t = 0.08 + (j / 26) * 0.8;
+      const angle = j * 2.39996;
+      const r = Math.pow(1 - t, 0.86) * 1.45;
+      ornList.push({
+        pos: [Math.cos(angle) * r, 0.34 + t * 3.42, Math.sin(angle) * r],
+        color: ornColors[j % ornColors.length],
+        size: 0.055 + (j % 3) * 0.014,
+      });
+    }
+
+    return { particleGeo: geo, ornaments: ornList };
+  }, []);
+
+  const [goldRibbonGeo, pinkRibbonGeo] = useMemo(() => {
+    const makeRibbon = (phase: number, radiusScale: number, tube: number) => {
+      const pts: THREE.Vector3[] = [];
+      const turns = 4.8;
+      const steps = 110;
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / steps;
+        const angle = t * Math.PI * 2 * turns + phase;
+        const r = Math.pow(1 - t, 0.86) * 1.54 * radiusScale;
+        const y = 0.28 + t * 3.52;
+        pts.push(new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r));
+      }
+      return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 110, tube, 6, false);
+    };
+    return [makeRibbon(0, 1.0, 0.024), makeRibbon(Math.PI, 0.96, 0.018)];
   }, []);
 
   const starGeometry = useMemo(() => {
     const shape = new THREE.Shape();
-    const outerR = 0.28;
-    const innerR = 0.12;
+    const outerR = 0.34;
+    const innerR = 0.14;
     for (let i = 0; i < 10; i += 1) {
       const r = i % 2 === 0 ? outerR : innerR;
       const angle = (i / 10) * Math.PI * 2 + Math.PI / 2;
@@ -1354,65 +1434,64 @@ function MiniatureHubTree() {
     }
     shape.closePath();
     const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: 0.07,
+      depth: 0.08,
       bevelEnabled: true,
-      bevelSize: 0.024,
-      bevelThickness: 0.024,
+      bevelSize: 0.028,
+      bevelThickness: 0.028,
       bevelSegments: 2,
     });
     geo.center();
     return geo;
   }, []);
 
-  const motesGeometry = useMemo(() => {
-    const count = 180;
-    const positions = new Float32Array(count * 3);
-    for (let i = 0; i < count; i += 1) {
-      const t = ((i * 0.6180339887) % 1);
-      const angle = i * 2.39996;
-      const radius = THREE.MathUtils.lerp(1.55, 0.22, t) + ((i % 7) - 3) * 0.04;
-      positions[i * 3] = Math.cos(angle) * radius;
-      positions[i * 3 + 1] = 0.4 + t * 3.3;
-      positions[i * 3 + 2] = Math.sin(angle) * radius;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    return geo;
-  }, []);
-
-  const foliageMaterial = useMemo(
+  const particleMaterial = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
+      new THREE.PointsMaterial({
+        size: 0.095,
         vertexColors: true,
-        color: '#E6FFF6',
-        roughness: 0.4,
-        metalness: 0.06,
-        sheen: 0.65,
-        sheenColor: new THREE.Color('#6CE6C4'),
-        clearcoat: 0.45,
-        clearcoatRoughness: 0.22,
-        envMapIntensity: 0.78,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
       }),
     [],
   );
 
-  const snowMaterial = useMemo(
+  const coreMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        vertexColors: true,
-        color: '#FFFFFF',
-        roughness: 0.34,
-        clearcoat: 0.55,
-        clearcoatRoughness: 0.2,
-        envMapIntensity: 0.85,
+        color: '#FF9CD0',
+        emissive: '#B8337A',
+        emissiveIntensity: 0.42,
+        roughness: 0.18,
+        metalness: 0.1,
+        transparent: true,
+        opacity: 0.32,
+        clearcoat: 1,
+        clearcoatRoughness: 0.12,
+        depthWrite: false,
       }),
     [],
   );
 
-  const ribbonMaterial = useMemo(
+  const goldRibbonMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color('#FFE29A').multiplyScalar(1.35),
+        color: new THREE.Color('#FFE39A').multiplyScalar(1.45),
+        transparent: true,
+        opacity: 0.9,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const pinkRibbonMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FF8CC8').multiplyScalar(1.38),
+        transparent: true,
+        opacity: 0.82,
         toneMapped: false,
       }),
     [],
@@ -1421,61 +1500,72 @@ function MiniatureHubTree() {
   const starMaterial = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color('#FFE89C').multiplyScalar(1.6),
+        color: new THREE.Color('#FFEA9E').multiplyScalar(1.75),
         toneMapped: false,
       }),
     [],
   );
-
-  const motesMaterial = useMemo(
-    () =>
-      new THREE.PointsMaterial({
-        color: new THREE.Color('#FFE8B0').multiplyScalar(1.35),
-        size: 0.085,
-        transparent: true,
-        opacity: 0.82,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    [],
-  );
-
-  const ornamentColors = ['#FFD875', '#9EFFEB', '#FF8EC7', '#FFE8B0'];
 
   useFrame((state, delta) => {
     const elapsed = state.clock.elapsedTime;
     if (starRef.current) {
-      starRef.current.rotation.y += delta * 0.85;
-      starRef.current.scale.setScalar(1 + Math.sin(elapsed * 2.2) * 0.06);
+      starRef.current.rotation.y += delta * 0.95;
+      starRef.current.scale.setScalar(1 + Math.sin(elapsed * 2.4) * 0.07);
     }
-    if (motesRef.current) {
-      motesRef.current.rotation.y = elapsed * 0.28;
+    if (particlesRef.current) {
+      particlesRef.current.rotation.y = elapsed * 0.22;
+    }
+    if (ribbonsRef.current) {
+      ribbonsRef.current.rotation.y = elapsed * 0.22;
+    }
+    if (ringRef.current) {
+      ringRef.current.rotation.z = -elapsed * 0.35;
     }
   });
 
   return (
     <group>
-      <group scale={1.42}>
-        <mesh geometry={clayPine.trunkGeometry} castShadow receiveShadow>
-          <meshPhysicalMaterial vertexColors roughness={0.7} clearcoat={0.1} />
-        </mesh>
-        <mesh geometry={clayPine.foliageGeometry} material={foliageMaterial} castShadow receiveShadow />
-        <mesh geometry={clayPine.snowFrostGeometry} material={snowMaterial} castShadow receiveShadow />
-        {clayPine.ornamentPositions.map((pos, idx) => (
-          <mesh key={`hub-tree-orn-${idx}`} position={pos}>
-            <sphereGeometry args={[0.058, 10, 8]} />
+      {/* 树底粉金魔法星光环 */}
+      <mesh ref={ringRef} position={[0, 0.08, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[1.25, 1.56, 48]} />
+        <meshBasicMaterial
+          color={new THREE.Color('#FFB2DC').multiplyScalar(1.3)}
+          transparent
+          opacity={0.42}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+
+      {/* 水晶半透明光锥核心，赋予立体轮廓且与周围黏土雪松截然不同 */}
+      <mesh position={[0, 2.02, 0]} material={coreMaterial}>
+        <coneGeometry args={[1.32, 3.5, 24, 1, true]} />
+      </mesh>
+
+      {/* 1,150 颗粉金星钻粒子 */}
+      <points ref={particlesRef} geometry={particleGeo} material={particleMaterial} />
+
+      {/* 双螺旋流光丝带 + 水晶挂球 */}
+      <group ref={ribbonsRef}>
+        <mesh geometry={goldRibbonGeo} material={goldRibbonMat} />
+        <mesh geometry={pinkRibbonGeo} material={pinkRibbonMat} />
+        {ornaments.map((orn, idx) => (
+          <mesh key={`hub-tree-orn-${idx}`} position={orn.pos}>
+            <sphereGeometry args={[orn.size, 10, 8]} />
             <meshBasicMaterial
-              color={new THREE.Color(ornamentColors[idx % ornamentColors.length]).multiplyScalar(1.45)}
+              color={new THREE.Color(orn.color).multiplyScalar(1.48)}
               toneMapped={false}
             />
           </mesh>
         ))}
       </group>
-      <mesh geometry={ribbonGeometry} material={ribbonMaterial} />
-      <points ref={motesRef} geometry={motesGeometry} material={motesMaterial} />
-      <group ref={starRef} position={[0, 3.66, 0]}>
+
+      {/* 树顶立体金色五角星 */}
+      <group ref={starRef} position={[0, 4.02, 0]}>
         <mesh geometry={starGeometry} material={starMaterial} />
+        <pointLight color="#FFB8DC" intensity={2.4} distance={8} decay={2} />
       </group>
     </group>
   );

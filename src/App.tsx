@@ -41,7 +41,7 @@ export default function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.24, ease: 'easeInOut' }}
-            className="pointer-events-none fixed inset-0 z-30 bg-[radial-gradient(circle_at_50%_45%,rgba(255,232,164,0.28),rgba(79,255,176,0.16)_40%,rgba(4,8,20,0.88)_100%)] backdrop-blur-[2px]"
+            className="pointer-events-none fixed inset-0 z-30 bg-[radial-gradient(circle_at_50%_45%,rgba(255,155,212,0.34),rgba(255,226,150,0.18)_38%,rgba(9,3,17,0.92)_100%)] backdrop-blur-[2px]"
           />
         ) : null}
       </AnimatePresence>
@@ -50,11 +50,11 @@ export default function App() {
         {activeScene === 'tree' ? (
           <motion.div
             key="fullscreen-christmas-tree-scene"
-            initial={{ opacity: 0, scale: 1.02 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.99 }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-            className="fixed inset-0 z-40"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+            className="pointer-events-none fixed inset-0 z-40"
           >
             <ChristmasTreeScene />
           </motion.div>

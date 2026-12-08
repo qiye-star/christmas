@@ -43,19 +43,20 @@ import {
   createTerrainUniforms,
   terrainHeightAt,
 } from './seabedField';
+import { OCEAN_WAVE_GLSL, sampleOceanWaveAt } from './oceanWaves';
 import UnderwaterLife from './UnderwaterLife';
 
 const SEA_GRID = 160;
 const SURFACE_SEGMENTS = 140;
-const SEA_HEIGHT_MIN = -0.45;
-const SEA_HEIGHT_MAX = 0.45;
+const SEA_HEIGHT_MIN = -0.68;
+const SEA_HEIGHT_MAX = 0.68;
 const SEA_HEIGHT_SPAN = SEA_HEIGHT_MAX - SEA_HEIGHT_MIN;
-const SEA_WAVE_CLAMP = 0.34;
+const SEA_WAVE_CLAMP = 0.58;
 const FIXED_STEP = 1 / 60;
 const WHITE = new THREE.Color('#FFFFFF');
 
-const SPLASH_POOL_SIZE = 140;
-const SPLASH_GRAVITY = 9.4;
+const SPLASH_POOL_SIZE = 260;
+const SPLASH_GRAVITY = 10.6;
 const TAP_DRAG_THRESHOLD_PX = 12;
 
 /* ------------------------------------------------------------------ */
@@ -336,19 +337,19 @@ function ShoreSplashes({
   );
   const pendingSplashScratch = useMemo<ShoreSplashEvent[]>(() => [], []);
 
-  const geometry = useMemo(() => new THREE.SphereGeometry(0.04, 7, 5), []);
+  const geometry = useMemo(() => new THREE.SphereGeometry(0.058, 7, 5), []);
   const material = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
-        color: '#F2FFFE',
-        emissive: '#B8FFF4',
-        emissiveIntensity: 0.72,
-        roughness: 0.06,
+        color: '#F6FFFF',
+        emissive: '#C4FFF8',
+        emissiveIntensity: 0.92,
+        roughness: 0.05,
         metalness: 0.04,
         clearcoat: 1,
-        clearcoatRoughness: 0.06,
+        clearcoatRoughness: 0.05,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.95,
         depthWrite: false,
         toneMapped: false,
       }),
@@ -392,7 +393,7 @@ function ShoreSplashes({
 
     slot.active = true;
     slot.x0 = x;
-    slot.y0 = WATER_LEVEL + 0.02;
+    slot.y0 = WATER_LEVEL + 0.08;
     slot.z0 = z;
     slot.vx = vx;
     slot.vy = vy;
@@ -413,21 +414,21 @@ function ShoreSplashes({
     const tx = -nz;
     const tz = nx;
     for (let i = 0; i < count; i += 1) {
-      const spread = (Math.random() - 0.5) * 0.85;
-      const forward = (0.35 + Math.random() * 0.95) * power;
-      const side = spread * 0.72 * power;
+      const spread = (Math.random() - 0.5) * 1.15;
+      const forward = (0.55 + Math.random() * 1.35) * power;
+      const side = spread * 0.85 * power;
       const vx = nx * forward + tx * side;
       const vz = nz * forward + tz * side;
-      const vy = (1.35 + Math.random() * 1.45) * power;
-      const life = THREE.MathUtils.clamp((2 * vy) / SPLASH_GRAVITY + 0.05, 0.32, 0.78);
+      const vy = (2.15 + Math.random() * 2.1) * power;
+      const life = THREE.MathUtils.clamp((2 * vy) / SPLASH_GRAVITY + 0.08, 0.42, 0.92);
       spawnDroplet(
-        anchorX + nx * 0.06 + tx * (Math.random() - 0.5) * 0.24,
-        anchorZ + nz * 0.06 + tz * (Math.random() - 0.5) * 0.24,
+        anchorX + nx * 0.08 + tx * (Math.random() - 0.5) * 0.42,
+        anchorZ + nz * 0.08 + tz * (Math.random() - 0.5) * 0.42,
         vx,
         vy,
         vz,
         life,
-        (0.7 + Math.random() * 0.65) * Math.min(1.25, 0.75 + power * 0.35),
+        (0.75 + Math.random() * 0.95) * Math.min(1.55, 0.85 + power * 0.42),
       );
     }
   };
@@ -435,17 +436,17 @@ function ShoreSplashes({
   const emitOpenWaterCrown = (x: number, z: number, count: number, power: number) => {
     for (let i = 0; i < count; i += 1) {
       const angle = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
-      const radial = (0.38 + Math.random() * 0.65) * power;
-      const vy = (1.55 + Math.random() * 1.15) * power;
-      const life = THREE.MathUtils.clamp((2 * vy) / SPLASH_GRAVITY + 0.04, 0.32, 0.72);
+      const radial = (0.58 + Math.random() * 0.95) * power;
+      const vy = (2.35 + Math.random() * 1.65) * power;
+      const life = THREE.MathUtils.clamp((2 * vy) / SPLASH_GRAVITY + 0.06, 0.4, 0.85);
       spawnDroplet(
-        x + Math.cos(angle) * 0.08,
-        z + Math.sin(angle) * 0.08,
+        x + Math.cos(angle) * 0.12,
+        z + Math.sin(angle) * 0.12,
         Math.cos(angle) * radial,
         vy,
         Math.sin(angle) * radial,
         life,
-        0.78 + Math.random() * 0.5,
+        0.92 + Math.random() * 0.72,
       );
     }
   };
@@ -462,22 +463,22 @@ function ShoreSplashes({
     material.color.copy(dropletColor);
     material.emissive.copy(dropletEmissive);
 
-    // 1. 涌浪拍岸节律自动喷溅：与主涌浪方向 (0.82, 0.57) 同步
+    // 1. 强劲大浪拍岸节律自动喷溅：实时同步大浪峰到达每个礁岸点
     for (let i = 0; i < SHORE_SPLASH_POINTS.length; i += 1) {
       if (anchorCooldowns[i] > 0) {
         anchorCooldowns[i] -= safeDelta;
         continue;
       }
       const pt = SHORE_SPLASH_POINTS[i];
-      const swellPhase = (pt.x * 0.82 + pt.z * 0.57) * 0.84 + i * 0.27;
-      const crest = Math.sin(swellPhase - elapsed * 1.42);
-      if (crest > 0.89) {
-        anchorCooldowns[i] = 1.65 + (i % 5) * 0.35;
-        emitShoreBurst(pt.x, pt.z, pt.nx, pt.nz, 3 + (i % 2), 0.72 + (i % 3) * 0.11);
+      const wave = sampleOceanWaveAt(pt.x, pt.z, elapsed);
+      if (wave.y > 0.115) {
+        anchorCooldowns[i] = 0.72 + (i % 4) * 0.22;
+        const energy = THREE.MathUtils.clamp((wave.y - 0.09) * 5.2, 0.85, 1.38);
+        emitShoreBurst(pt.x, pt.z, pt.nx, pt.nz, 6 + (i % 4), energy);
       }
     }
 
-    // 2. 用户点击 / 拖曳 / 摇晃纸船触发的即时水花事件
+    // 2. 用户点击 / 拖曳 / 摇晃纸船触发的强劲即时水花事件
     drainShoreSplashes(pendingSplashScratch);
     for (let s = 0; s < pendingSplashScratch.length; s += 1) {
       const ev = pendingSplashScratch[s];
@@ -492,20 +493,20 @@ function ShoreSplashes({
         }
       }
 
-      if (nearestIdx >= 0 && nearestDist < 3.8) {
+      if (nearestIdx >= 0 && nearestDist < 5.2) {
         const anchor = SHORE_SPLASH_POINTS[nearestIdx];
-        const count = Math.round(7 + ev.intensity * 6);
+        const count = Math.round(11 + ev.intensity * 8);
         emitShoreBurst(
           anchor.x,
           anchor.z,
           anchor.nx,
           anchor.nz,
           count,
-          0.92 + ev.intensity * 0.36,
+          1.12 + ev.intensity * 0.42,
         );
       }
-      if (ev.intensity >= 0.7) {
-        emitOpenWaterCrown(ev.x, ev.z, 6, 0.75 + ev.intensity * 0.28);
+      if (ev.intensity >= 0.55) {
+        emitOpenWaterCrown(ev.x, ev.z, 12, 0.96 + ev.intensity * 0.36);
       }
     }
 
@@ -557,6 +558,106 @@ function ShoreSplashes({
       frustumCulled={false}
       renderOrder={5}
     />
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 水下柔和丁达尔光束（UnderwaterGodRays）                                */
+/* ------------------------------------------------------------------ */
+
+const GOD_RAY_SPOTS: Array<{ x: number; z: number; tiltX: number; tiltZ: number; scale: number; phase: number }> = [
+  { x: -8.6, z: 6.4, tiltX: 0.24, tiltZ: -0.18, scale: 1.05, phase: 0.2 },
+  { x: 9.2, z: 7.4, tiltX: 0.2, tiltZ: -0.22, scale: 1.15, phase: 1.5 },
+  { x: 9.6, z: -5.8, tiltX: 0.22, tiltZ: -0.16, scale: 1.0, phase: 2.8 },
+  { x: -9.8, z: -6.8, tiltX: 0.25, tiltZ: -0.2, scale: 0.95, phase: 4.1 },
+  { x: 4.2, z: -8.8, tiltX: 0.18, tiltZ: -0.24, scale: 1.08, phase: 5.2 },
+  { x: -4.2, z: 9.4, tiltX: 0.22, tiltZ: -0.19, scale: 0.92, phase: 3.4 },
+];
+
+const GOD_RAY_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const GOD_RAY_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColor;
+  varying vec2 vUv;
+
+  void main() {
+    float vertical = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.28, vUv.y);
+    float edge = pow(sin(vUv.x * 3.14159265), 1.8);
+    float shimmer = 0.62 + 0.38 * sin(uTime * 1.15 + vUv.x * 6.283 + vUv.y * 3.0);
+    float alpha = vertical * edge * shimmer * 0.085;
+    gl_FragColor = vec4(uColor, alpha);
+  }
+`;
+
+function UnderwaterGodRays({ color }: { color: THREE.Color }) {
+  const groupRef = useRef<THREE.Group>(null);
+  const geometry = useMemo(() => new THREE.CylinderGeometry(0.42, 1.38, 3.1, 14, 1, true), []);
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color('#B8FFF4') },
+    }),
+    [],
+  );
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms,
+        vertexShader: GOD_RAY_VERTEX,
+        fragmentShader: GOD_RAY_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    [uniforms],
+  );
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+      material.dispose();
+    };
+  }, [geometry, material]);
+
+  useFrame((state) => {
+    const elapsed = state.clock.elapsedTime;
+    uniforms.uTime.value = elapsed;
+    (uniforms.uColor.value as THREE.Color).copy(color);
+    const group = groupRef.current;
+    if (group) {
+      group.children.forEach((child, idx) => {
+        const spot = GOD_RAY_SPOTS[idx];
+        if (!spot) return;
+        child.rotation.x = spot.tiltX + Math.sin(elapsed * 0.55 + spot.phase) * 0.04;
+        child.rotation.z = spot.tiltZ + Math.cos(elapsed * 0.48 + spot.phase) * 0.04;
+      });
+    }
+  });
+
+  return (
+    <group ref={groupRef}>
+      {GOD_RAY_SPOTS.map((spot, idx) => (
+        <mesh
+          key={`god-ray-${idx}`}
+          geometry={geometry}
+          material={material}
+          position={[spot.x, WATER_LEVEL - 1.62, spot.z]}
+          rotation={[spot.tiltX, idx * 0.8, spot.tiltZ]}
+          scale={[spot.scale, 1, spot.scale]}
+          renderOrder={2}
+          frustumCulled={false}
+        />
+      ))}
+    </group>
   );
 }
 
@@ -723,6 +824,7 @@ const WATER_VERTEX = /* glsl */ `
   uniform float uBlockRadius;
 
   ${HEIGHT_SAMPLE_GLSL}
+  ${OCEAN_WAVE_GLSL}
 
   varying vec3 vWorldPos;
   varying vec3 vNormalW;
@@ -736,43 +838,17 @@ const WATER_VERTEX = /* glsl */ `
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
   }
 
-  void addGerstnerLayer(
-    vec2 p,
-    float t,
-    vec2 dir,
-    float wavelength,
-    float steepness,
-    float amp,
-    float speed,
-    float horizMask,
-    inout vec3 disp,
-    inout vec2 gradXZ
-  ) {
-    float k = 6.2831853 / wavelength;
-    float phase = k * dot(dir, p) - speed * t;
-    float s = sin(phase);
-    float c = cos(phase);
-    float q = steepness * amp;
-    disp.x += dir.x * q * c * horizMask;
-    disp.z += dir.y * q * c * horizMask;
-    disp.y += amp * s;
-    float dslope = k * amp * c;
-    gradXZ += dir * dslope;
-  }
-
   void main() {
     vec2 p = position.xz;
 
-    // 盒边平滑抑制横向拉扯，确保水面边缘严丝合缝贴合玻璃框
+    // 盒边平滑抑制横向拉扯，确保水面边缘严丝合缝贴合透明水墙，但保留垂直大浪起伏
     float border = sdRoundBoxV(p, vec2(uBlockHalf - 0.08), uBlockRadius - 0.05);
-    float horizMask = smoothstep(-0.1, -1.1, border);
+    float horizMask = smoothstep(-0.08, -1.35, border);
 
-    // 3 层滚动 Gerstner 涌浪
-    vec3 gerstnerDisp = vec3(0.0);
-    vec2 gerstnerGrad = vec2(0.0);
-    addGerstnerLayer(p, uTime, normalize(vec2(0.82, 0.57)), 8.2, 0.28, 0.024, 1.42, horizMask, gerstnerDisp, gerstnerGrad);
-    addGerstnerLayer(p, uTime, normalize(vec2(-0.64, 0.77)), 5.8, 0.24, 0.016, 1.18, horizMask, gerstnerDisp, gerstnerGrad);
-    addGerstnerLayer(p, uTime, normalize(vec2(0.28, -0.96)), 4.1, 0.20, 0.010, 1.56, horizMask, gerstnerDisp, gerstnerGrad);
+    // 3 层强劲滚动 Gerstner 大浪（与侧壁、浮冰、纸船 100% 同源）
+    vec3 gerstnerDisp;
+    vec2 gerstnerGrad;
+    evalOceanSwell(p, uTime, horizMask, gerstnerDisp, gerstnerGrad);
 
     // 顶点 9 邻域平滑高斯采样（(-1,0), (+1,0), (0,-1), (0,+1) + 对角 + 中心）
     float e = 0.22;
@@ -804,8 +880,8 @@ const WATER_VERTEX = /* glsl */ `
     vSimHeight = simSmooth;
     vSimEnergy = sC.y;
 
-    float hx = simHx + gerstnerGrad.x * 0.62;
-    float hz = simHz + gerstnerGrad.y * 0.62;
+    float hx = simHx + gerstnerGrad.x * 0.78;
+    float hz = simHz + gerstnerGrad.y * 0.78;
     vNormalW = normalize(vec3(-hx, 1.0, -hz));
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
   }
@@ -861,16 +937,17 @@ const WATER_FRAGMENT = /* glsl */ `
     float blockEdge = smoothstep(0.0, -0.03, border);
 
     float groundY = sampleTerrain(p);
-    float depth = max(0.0, uWaterLevel - groundY);
-    float land = 1.0 - smoothstep(uWaterLevel - 0.03, uWaterLevel + 0.02, groundY);
+    float dynamicWaterY = uWaterLevel + vHeight;
+    float depth = max(0.0, dynamicWaterY - groundY);
+    float land = 1.0 - smoothstep(dynamicWaterY - 0.04, dynamicWaterY + 0.03, groundY);
     if (land < 0.01) discard;
 
-    // 片元级 9 邻域 C¹ B 样条平滑法线 + 丝滑微扰，消除高光锯齿与网格感
+    // 片元级 9 邻域 C¹ B 样条平滑法线 + 大浪斜面法线混合
     vec3 sim9 = sampleSim9BSpline(p);
     vec3 baseNormal = normalize(vec3(
-      vNormalW.x * 0.35 - sim9.y * 0.65,
+      vNormalW.x * 0.72 - sim9.y * 0.68,
       1.0,
-      vNormalW.z * 0.35 - sim9.z * 0.65
+      vNormalW.z * 0.72 - sim9.z * 0.68
     ));
 
     vec3 detail = vec3(
@@ -908,59 +985,60 @@ const WATER_FRAGMENT = /* glsl */ `
     color = mix(color, uSssColor, (1.0 - smoothstep(0.0, 0.65, depth)) * 0.32);
     color = mix(color, skyRef, clamp(F * 0.62 + 0.06, 0.0, 0.82));
 
-    // 果冻波峰次表面散射透光与涟漪微光
-    float waveCrest = smoothstep(0.015, 0.072, max(vSimHeight, sim9.x) + max(0.0, vGerstnerHeight) * 0.65);
-    color += uSssColor * waveCrest * 0.22;
-    color += mix(uShallowColor, uFoamColor, 0.55) * vSimEnergy * 0.14;
+    // 果冻大浪波峰强烈次表面散射透光与涟漪微光
+    float waveCrest = smoothstep(0.05, 0.22, max(vSimHeight, sim9.x) + max(0.0, vGerstnerHeight) * 0.95);
+    color += uSssColor * waveCrest * 0.34;
+    color += mix(uShallowColor, uFoamColor, 0.6) * vSimEnergy * 0.22;
 
-    // 丝滑布丁镜面高光：pow(dot(N, H), 220)
+    // 丝滑布丁镜面高光：pow(dot(N, H), 190)
     vec3 H = normalize(L + V);
     float specular =
-      pow(max(dot(N, H), 0.0), 220.0) * 2.25 +
-      pow(max(dot(N, H), 0.0), 28.0) * 0.09;
+      pow(max(dot(N, H), 0.0), 190.0) * 2.55 +
+      pow(max(dot(N, H), 0.0), 26.0) * 0.14;
     color += uSunColor * specular;
 
-    // 1) 岸线拍岸蕾丝白沫（depth < 0.48 周期性推进退潮）
-    float shoreMask = 1.0 - smoothstep(0.02, 0.48, depth);
-    float shoreWobble = noise2(p * 3.8 + vec2(uTime * 0.16, -uTime * 0.13)) * 2.15;
-    float washWave = sin(depth * 18.0 - uTime * 2.1 + shoreWobble);
-    float washWave2 = sin(depth * 29.0 - uTime * 2.85 + shoreWobble * 1.35);
-    float laceNoise = noise2(p * 9.6 + vec2(-uTime * 0.22, uTime * 0.18));
-    float laceMask = smoothstep(0.32, 0.78, laceNoise);
+    // 1) 强劲拍岸翻卷白浪带（depth < 0.88 浪涌直冲礁岸 + 退潮蕾丝泡沫）
+    float shoreMask = 1.0 - smoothstep(0.02, 0.88, depth);
+    float surgePush = max(0.0, vGerstnerHeight) * 4.2;
+    float shoreWobble = noise2(p * 3.4 + vec2(uTime * 0.24, -uTime * 0.2)) * 2.35;
+    float washWave = sin(depth * 13.5 - uTime * 3.1 + shoreWobble - surgePush);
+    float washWave2 = sin(depth * 24.0 - uTime * 4.2 + shoreWobble * 1.4);
+    float laceNoise = noise2(p * 8.8 + vec2(-uTime * 0.28, uTime * 0.24));
+    float laceMask = smoothstep(0.28, 0.74, laceNoise);
 
-    float primaryWash = smoothstep(0.32, 0.88, washWave) * (0.42 + 0.58 * laceMask);
-    float thinLace = smoothstep(0.72, 0.96, washWave2) * laceMask * 0.52;
-    float beachRim = (1.0 - smoothstep(0.0, 0.11, depth)) * smoothstep(0.26, 0.72, noise2(p * 7.4 + uTime * 0.14));
-    float shoreFoam = clamp((primaryWash * 0.82 + thinLace + beachRim * 0.88) * shoreMask, 0.0, 1.0);
+    float primaryWash = smoothstep(0.12, 0.84, washWave) * (0.52 + 0.48 * laceMask);
+    float thinLace = smoothstep(0.58, 0.94, washWave2) * laceMask * 0.65;
+    float beachRim = (1.0 - smoothstep(0.0, 0.22, depth)) * smoothstep(0.2, 0.68, noise2(p * 6.8 + uTime * 0.24));
+    float shoreFoam = clamp((primaryWash * 0.95 + thinLace + beachRim * 1.05) * shoreMask, 0.0, 1.0);
 
-    // 2) Gerstner 涌浪 + 激浪波峰珍珠白沫
-    float crestSignal = smoothstep(0.026, 0.072, vGerstnerHeight + max(0.0, sim9.x) * 0.85);
-    float crestFoam = crestSignal * smoothstep(0.38, 0.8, noise2(p * 8.6 + uTime * 0.22)) * 0.46;
+    // 2) 大浪波峰翻卷白帽（Whitecaps）
+    float crestSignal = smoothstep(0.09, 0.23, vGerstnerHeight + max(0.0, sim9.x) * 1.15);
+    float crestFoam = crestSignal * smoothstep(0.28, 0.76, noise2(p * 7.2 + vec2(uTime * 0.35, -uTime * 0.26))) * 0.74;
 
     float foam = clamp(shoreFoam + crestFoam, 0.0, 1.0);
-    color = mix(color, uFoamColor, foam * (0.48 + uAtmosphereMix * 0.08));
+    color = mix(color, uFoamColor, foam * (0.68 + uAtmosphereMix * 0.1));
 
     // 点击扩散涟漪微光
     float rippleGlow = 0.0;
     float rippleElapsed = uTime - uRippleTime;
     if (rippleElapsed > 0.0 && rippleElapsed < 4.5) {
       float ringDistance = distance(p, uRippleOrigin);
-      float ring = sin(ringDistance * 2.6 - rippleElapsed * 4.8);
+      float ring = sin(ringDistance * 2.4 - rippleElapsed * 5.2);
       rippleGlow =
-        smoothstep(0.58, 1.0, ring) *
-        exp(-rippleElapsed * 0.82) *
-        exp(-ringDistance * 0.12);
+        smoothstep(0.5, 1.0, ring) *
+        exp(-rippleElapsed * 0.72) *
+        exp(-ringDistance * 0.11);
     }
-    color += mix(uShallowColor, uFoamColor, 0.6) * rippleGlow * 0.34;
+    color += mix(uShallowColor, uFoamColor, 0.65) * rippleGlow * 0.46;
 
-    float blockFoam = smoothstep(-0.12, 0.0, border);
-    color = mix(color, uFoamColor, blockFoam * 0.12);
+    float blockFoam = smoothstep(-0.14, 0.0, border);
+    color = mix(color, uFoamColor, blockFoam * 0.24);
 
-    // 极透果冻透明度：极浅滩 0.07 -> 深海 0.38 -> 菲涅尔掠射 0.82
-    float baseAlpha = mix(0.07, 0.38, smoothstep(0.32, 2.75, depth));
-    float alpha = mix(baseAlpha, 0.82, clamp(F * 0.82, 0.0, 1.0));
-    alpha = mix(alpha, 0.90, foam * 0.48);
-    alpha = clamp(alpha, 0.07, 0.90);
+    // 晶莹透亮果冻透明度：浅滩 0.06 -> 深海 0.34 -> 菲涅尔掠射 0.80 -> 白浪翻涌 0.94
+    float baseAlpha = mix(0.06, 0.34, smoothstep(0.32, 2.75, depth));
+    float alpha = mix(baseAlpha, 0.80, clamp(F * 0.80, 0.0, 1.0));
+    alpha = mix(alpha, 0.94, foam * 0.62);
+    alpha = clamp(alpha, 0.06, 0.94);
 
     gl_FragColor = vec4(color, alpha * blockEdge * land);
     #include <tonemapping_fragment>
@@ -969,16 +1047,35 @@ const WATER_FRAGMENT = /* glsl */ `
 `;
 
 const WALL_VERTEX = /* glsl */ `
+  uniform float uTime;
+  uniform float uWaterLevel;
+
+  attribute float aTerrainY;
   attribute float aColumn;
+
+  ${OCEAN_WAVE_GLSL}
+
   varying vec3 vWorldPos;
   varying vec3 vNormalW;
   varying float vColumn;
+  varying float vWaveTopY;
+  varying float vTopWeight;
 
   void main() {
-    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    float topWeight = clamp(1.0 - (aTerrainY - position.y) / max(aColumn, 0.05), 0.0, 1.0);
+    vec3 swellDisp;
+    vec2 swellGrad;
+    evalOceanSwell(position.xz, uTime, 0.0, swellDisp, swellGrad);
+
+    vec3 displaced = position;
+    displaced.y += swellDisp.y * topWeight;
+
+    vec4 worldPosition = modelMatrix * vec4(displaced, 1.0);
     vWorldPos = worldPosition.xyz;
     vNormalW = normalize(mat3(modelMatrix) * normal);
     vColumn = aColumn;
+    vWaveTopY = uWaterLevel + swellDisp.y + 0.015;
+    vTopWeight = topWeight;
     gl_Position = projectionMatrix * viewMatrix * worldPosition;
   }
 `;
@@ -996,30 +1093,44 @@ const WALL_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec3 vNormalW;
   varying float vColumn;
+  varying float vWaveTopY;
+  varying float vTopWeight;
 
   void main() {
-    if (vWorldPos.y > uWaterLevel) discard;
+    float distFromTop = vWaveTopY - vWorldPos.y;
+    if (distFromTop < 0.0) discard;
 
-    float columnMix = smoothstep(0.18, 2.9, vColumn);
-    float depthRatio = clamp((uWaterLevel - vWorldPos.y) / max(vColumn, 0.01), 0.0, 1.0);
-    vec3 color = mix(uShallowColor, uSssColor, 0.28 + (1.0 - depthRatio) * 0.22);
-    color = mix(color, uDeepColor, smoothstep(0.28, 1.0, depthRatio) * 0.78);
-    color = mix(uShallowColor, color, 0.3 + columnMix * 0.62);
+    float columnMix = smoothstep(0.2, 3.0, vColumn);
+    float depthRatio = clamp(distFromTop / max(vColumn, 0.05), 0.0, 1.0);
+
+    // 剔透宝石果冻切面色阶：水面清亮冰蓝/粉晶 -> 晶莹蒂芙尼/紫罗兰 -> 澄澈深海蓝宝石
+    vec3 topCrystal = mix(uShallowColor, uSssColor, 0.36);
+    vec3 midJewel = mix(uShallowColor, uDeepColor, 0.42);
+    vec3 color = mix(topCrystal, midJewel, smoothstep(0.0, 0.42, depthRatio));
+    color = mix(color, uDeepColor, smoothstep(0.36, 1.0, depthRatio) * 0.84);
 
     vec3 N = normalize(vNormalW);
     vec3 V = normalize(cameraPosition - vWorldPos);
-    float fresnel = pow(1.0 - abs(dot(N, V)), 3.0);
-    color = mix(color, uSkyTop, fresnel * 0.16);
-    color += uSssColor * fresnel * 0.18;
+    float fresnel = pow(1.0 - abs(dot(N, V)), 3.2);
+    color += uSssColor * fresnel * 0.34;
+    color = mix(color, uSkyTop, fresnel * 0.08);
 
-    float shimmer =
-      0.5 + 0.5 * sin(vWorldPos.y * 17.0 + uTime * 1.25 + vWorldPos.x * 0.65);
-    color += mix(uShallowColor, uFoamColor, 0.45) * pow(shimmer, 8.0) * 0.12;
+    // 侧壁水下斜射波纹折射微光
+    float causticBand =
+      0.5 + 0.5 * sin(vWorldPos.y * 8.5 + vWorldPos.x * 1.15 + vWorldPos.z * 0.9 - uTime * 1.85);
+    color += uSssColor * pow(causticBand, 6.0) * (1.0 - depthRatio * 0.65) * 0.18;
 
-    float alpha = mix(0.11, 0.30, columnMix) * mix(0.84, 1.12, depthRatio);
-    alpha = mix(alpha, alpha + 0.14, fresnel);
-    alpha = mix(alpha, alpha + 0.06, uAtmosphereMix * 0.3);
-    gl_FragColor = vec4(color, clamp(alpha, 0.09, 0.56));
+    // 随大浪实时起伏的顶部玻璃弯月高光线（Meniscus Rim）
+    float meniscus = smoothstep(0.11, 0.0, distFromTop);
+    float meniscusCore = smoothstep(0.04, 0.0, distFromTop);
+    color = mix(color, uFoamColor, meniscus * 0.72);
+    color += uSssColor * meniscusCore * 0.55;
+
+    // 极清透果冻立面透明度：正面仅 0.08..0.22 清晰透视海底生态，边缘与浪尖高光晶莹立现
+    float baseAlpha = mix(0.08, 0.23, smoothstep(0.05, 0.85, depthRatio)) * mix(0.76, 1.05, columnMix);
+    float alpha = baseAlpha + fresnel * 0.28 + meniscus * 0.48 + meniscusCore * 0.24;
+    alpha = mix(alpha, alpha + 0.04, uAtmosphereMix * 0.3);
+    gl_FragColor = vec4(color, clamp(alpha, 0.075, 0.88));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -1203,22 +1314,6 @@ export default function JellySea() {
     [causticUniforms],
   );
 
-  const rimMaterial = useMemo(
-    () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#E6FFFA',
-        roughness: 0.14,
-        metalness: 0,
-        transparent: true,
-        opacity: 0.64,
-        clearcoat: 1,
-        clearcoatRoughness: 0.08,
-        envMapIntensity: 1.2,
-        depthWrite: false,
-      }),
-    [],
-  );
-
   const bottomRimMaterial = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
@@ -1345,7 +1440,6 @@ export default function JellySea() {
       surfaceMaterial.dispose();
       wallMaterial.dispose();
       causticMaterial.dispose();
-      rimMaterial.dispose();
       bottomRimMaterial.dispose();
     };
   }, [
@@ -1359,7 +1453,6 @@ export default function JellySea() {
     surfaceMaterial,
     wallMaterial,
     causticMaterial,
-    rimMaterial,
     bottomRimMaterial,
   ]);
 
@@ -1368,18 +1461,18 @@ export default function JellySea() {
     const safeDelta = Math.min(delta, 0.08);
     const mix = dampPalette(palette, atmosphereMode, safeDelta, 1.55);
 
-    // 1. 消费外部/拖拽波源队列，注入高斯核物理高度场
+    // 1. 消费外部/拖拽波源队列，注入强劲高斯核大浪高度场
     drainSeaDrops(pendingDropScratch);
     for (let index = 0; index < pendingDropScratch.length; index += 1) {
       const drop = pendingDropScratch[index];
-      const impulseDelta = 0.02 + drop.strength * 0.082;
-      addDropToSim(seaSim, drop.x, drop.z, impulseDelta, drop.radius);
+      const impulseDelta = 0.055 + drop.strength * 0.165;
+      addDropToSim(seaSim, drop.x, drop.z, impulseDelta, drop.radius * 1.15);
     }
 
     // 2. 持续轻柔环境微浪，无人操作时果冻海依然柔和呼吸
     seaSim.ambientTimer -= safeDelta;
     if (seaSim.ambientTimer <= 0) {
-      seaSim.ambientTimer = 1.5 + Math.random() * 1.9;
+      seaSim.ambientTimer = 1.05 + Math.random() * 1.2;
       const openCount = seaSim.openWaterCells.length;
       if (openCount > 0) {
         const cellIdx = seaSim.openWaterCells[Math.floor(Math.random() * openCount)];
@@ -1391,8 +1484,8 @@ export default function JellySea() {
           seaSim,
           ax,
           az,
-          0.016 + Math.random() * 0.016,
-          0.9 + Math.random() * 0.3,
+          0.032 + Math.random() * 0.028,
+          1.05 + Math.random() * 0.35,
         );
       }
     }
@@ -1441,7 +1534,6 @@ export default function JellySea() {
     splashDropletColor.copy(palette.foam).lerp(WHITE, 0.35);
     splashDropletEmissive.copy(palette.jellySss);
 
-    rimMaterial.color.copy(palette.foam).lerp(WHITE, 0.35);
     bottomRimMaterial.color.copy(palette.jellySss).lerp(WHITE, 0.15);
   });
 
@@ -1601,6 +1693,8 @@ export default function JellySea() {
         dropletEmissive={splashDropletEmissive}
       />
 
+      <UnderwaterGodRays color={splashDropletEmissive} />
+
       <mesh
         geometry={wallGeometry}
         material={wallMaterial}
@@ -1608,12 +1702,6 @@ export default function JellySea() {
         frustumCulled={false}
       />
 
-      <mesh
-        geometry={rimGeometry}
-        material={rimMaterial}
-        position={[0, WATER_LEVEL - 0.03, 0]}
-        renderOrder={5}
-      />
       <mesh
         geometry={rimGeometry}
         material={bottomRimMaterial}

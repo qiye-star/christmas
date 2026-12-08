@@ -74,6 +74,13 @@ const MAX_DISTANCE = 46;
 const MIN_POLAR = 0.28;
 const MAX_POLAR = 1.92;
 
+/** 单 Canvas 切入全屏 3D 剧场前后保留岛屿相机状态，退出时 0ms 无缝还原。 */
+const savedHubCamera = {
+  valid: false,
+  pos: new THREE.Vector3(),
+  target: new THREE.Vector3(),
+};
+
 export default function CameraRig() {
   const { camera, size, gl } = useThree();
   const controlsRef = useRef<ElementRef<typeof OrbitControls>>(null);
@@ -130,6 +137,14 @@ export default function CameraRig() {
 
   useLayoutEffect(() => {
     if (introDone) {
+      if (savedHubCamera.valid) {
+        camera.position.copy(savedHubCamera.pos);
+        camera.lookAt(savedHubCamera.target);
+        if (controlsRef.current) {
+          controlsRef.current.target.copy(savedHubCamera.target);
+          controlsRef.current.update();
+        }
+      }
       return;
     }
     const startBoost = isPortrait ? 1.15 : 1;
@@ -144,9 +159,21 @@ export default function CameraRig() {
       controlsRef.current.target.copy(introStartTarget);
       controlsRef.current.maxDistance = 80;
     }
-    // 仅在首次挂载时放置入场高空起点。
+    // 仅在首次挂载时放置入场高空起点或还原离岛前相机机位。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    return () => {
+      savedHubCamera.pos.copy(camera.position);
+      if (controlsRef.current) {
+        savedHubCamera.target.copy(controlsRef.current.target);
+      } else {
+        savedHubCamera.target.copy(desiredTarget.current);
+      }
+      savedHubCamera.valid = true;
+    };
+  }, [camera]);
 
   useEffect(() => {
     if (camera instanceof THREE.PerspectiveCamera) {
