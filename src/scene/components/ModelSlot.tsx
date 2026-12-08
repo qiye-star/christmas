@@ -181,7 +181,7 @@ class ModelErrorBoundary extends Component<ModelErrorBoundaryProps, ModelErrorBo
 }
 
 function LoadedModel({ spec }: { spec: ModelAssetSpec }) {
-  const gltf = useGLTF(spec.url, true);
+  const gltf = useGLTF(spec.url, '/draco/');
 
   const normalized = useMemo(() => {
     const cloned = gltf.scene.clone(true);
@@ -195,20 +195,24 @@ function LoadedModel({ spec }: { spec: ModelAssetSpec }) {
 
     const box = new THREE.Box3().setFromObject(cloned);
     const size = new THREE.Vector3();
+    const center = new THREE.Vector3();
     box.getSize(size);
+    box.getCenter(center);
 
     const safeHeight = size.y > 1e-5 && Number.isFinite(size.y) ? size.y : 1;
     const uniformScale = spec.targetHeight / safeHeight;
+    const xShift = Number.isFinite(center.x) ? -center.x * uniformScale : 0;
     const yShift = Number.isFinite(box.min.y)
       ? spec.yOffset - box.min.y * uniformScale
       : spec.yOffset;
+    const zShift = Number.isFinite(center.z) ? -center.z * uniformScale : 0;
 
-    return { cloned, uniformScale, yShift };
+    return { cloned, uniformScale, xShift, yShift, zShift };
   }, [gltf.scene, spec.castShadow, spec.receiveShadow, spec.targetHeight, spec.yOffset]);
 
   return (
     <group
-      position={[0, normalized.yShift, 0]}
+      position={[normalized.xShift, normalized.yShift, normalized.zShift]}
       rotation={[0, spec.rotationY, 0]}
       scale={normalized.uniformScale}
     >

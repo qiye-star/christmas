@@ -276,7 +276,7 @@ describe('<ModelSlot /> 渲染与降级契约', () => {
     await waitFor(() => {
       expect(onLoadFailed).toHaveBeenCalledWith('gacha', 'MODEL_LOAD_FAILED');
     });
-    expect(useGLTFMock).toHaveBeenCalledWith('/models/gacha.glb', true);
+    expect(useGLTFMock).toHaveBeenCalledWith('/models/gacha.glb', '/draco/');
     expect(screen.getByTestId('fallback-gacha')).toBeInTheDocument();
   });
 
@@ -323,7 +323,7 @@ describe('<ModelSlot /> 渲染与降级契约', () => {
     );
 
     await waitFor(() => {
-      expect(useGLTFMock).toHaveBeenCalledWith('/models/pet.glb', true);
+      expect(useGLTFMock).toHaveBeenCalledWith('/models/pet.glb', '/draco/');
     });
     await act(async () => {});
 
