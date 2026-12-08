@@ -16,6 +16,7 @@ export const STORAGE_KEYS = {
   redeemed: 'starlight_island_redeemed_v1',
   secret: 'starlight_island_secret_v1',
   visited: 'starlight_island_visited_v1',
+  bottle: 'starlight_island_bottle_v1',
 } as const;
 
 export type AppErrorCode =
@@ -24,7 +25,9 @@ export type AppErrorCode =
   | 'MOTION_DENIED'
   | 'SECRET_EMPTY'
   | 'SECRET_MISMATCH'
-  | 'EXPORT_FAILED';
+  | 'EXPORT_FAILED'
+  | 'MODEL_LOAD_FAILED'
+  | 'VIDEO_LOAD_FAILED';
 
 /** 运行时枚举，便于 UI 与测试统一校验错误码集合。 */
 export const APP_ERROR_CODES: readonly AppErrorCode[] = [
@@ -34,6 +37,8 @@ export const APP_ERROR_CODES: readonly AppErrorCode[] = [
   'SECRET_EMPTY',
   'SECRET_MISMATCH',
   'EXPORT_FAILED',
+  'MODEL_LOAD_FAILED',
+  'VIDEO_LOAD_FAILED',
 ];
 
 export interface WishLantern {
@@ -61,15 +66,19 @@ export interface PersistedIslandState {
   redeemedCouponIds: string[];
   secretUnlocked: boolean;
   visitedLandmarks: LandmarkId[];
+  hiddenBottleFound: boolean;
 }
 
 /** §2.1 双模式氛围。 */
 export type AtmosphereMode = 'christmas' | 'newyear';
 
+/** §4.1 三层晶洞气象模式。 */
+export type WeatherMode = 'normal' | 'aurora_burst' | 'meteor_shower';
+
 /** §3.3 三层视角快捷切换：全景 / 透视海底 / 晶洞底座。 */
 export type CameraLayerPreset = 'overview' | 'underwater' | 'underside';
 
-/** 运行时非持久化寻路状态；四个 localStorage 键完全不受影响。 */
+/** 运行时非持久化寻路状态；五个 localStorage 键完全不受影响。 */
 export interface IslandRuntimeState {
   currentNodeId: NodeId;
   targetNodeId: LandmarkId | null;
@@ -78,11 +87,15 @@ export interface IslandRuntimeState {
   isWalking: boolean;
   bridgeRotated: boolean;
   atmosphereMode: AtmosphereMode;
+  weatherMode: WeatherMode;
   cameraLayer: CameraLayerPreset;
   /** 三层视角切换信号计数：CameraRig 监听变化后平滑切换机位。 */
   cameraLayerSignal: number;
   focusedLandmark: LandmarkId | null;
   activeModal: LandmarkId | null;
+  hiddenBottleModalOpen: boolean;
+  introDone: boolean;
+  travelerQuip: string | null;
   navigationNotice: string | null;
   /** 「回到全景」信号计数：CameraRig 监听其变化后平滑飞回默认机位。 */
   overviewSignal: number;
@@ -120,17 +133,23 @@ export interface IslandState extends PersistedIslandState, IslandRuntimeState {
   hydrateFromStorage: () => void;
   resetAll: () => void;
 
-  /* 运行时寻路与氛围（spec §2 / §3） */
+  /* 运行时寻路与氛围（spec §2 / §3 / §4.1） */
   setBridgeRotated: (rotated: boolean) => void;
   toggleBridgeRotated: () => void;
   setAtmosphereMode: (mode: AtmosphereMode) => void;
   toggleAtmosphereMode: () => void;
+  cycleWeatherMode: () => void;
   setCameraLayer: (layer: CameraLayerPreset) => void;
   requestJourney: (landmark: LandmarkId) => void;
   completeWalk: () => void;
   setFocusedLandmark: (landmark: LandmarkId | null) => void;
   openLandmarkModal: (landmark: LandmarkId) => void;
   closeLandmarkModal: () => void;
+  discoverHiddenBottle: () => void;
+  closeHiddenBottleModal: () => void;
+  markIntroDone: () => void;
+  triggerTravelerQuip: () => void;
+  clearTravelerQuip: () => void;
   returnToOverview: () => void;
   dismissNavigationNotice: () => void;
 }
@@ -245,7 +264,7 @@ function isLandmarkId(value: unknown): value is LandmarkId {
   return typeof value === 'string' && LANDMARK_ID_SET.has(value);
 }
 
-/** 从四个存储键读取并清洗持久化数据。 */
+/** 从五个存储键读取并清洗持久化数据。 */
 export function readPersistedIslandState(): PersistedIslandState {
   const wishesRaw = parseJson(readRaw(STORAGE_KEYS.wishes));
   const wishes = Array.isArray(wishesRaw) ? wishesRaw.filter(isWishLantern) : [];
@@ -262,7 +281,9 @@ export function readPersistedIslandState(): PersistedIslandState {
     ? Array.from(new Set(visitedRaw.filter(isLandmarkId)))
     : [];
 
-  return { wishes, redeemedCouponIds, secretUnlocked, visitedLandmarks };
+  const hiddenBottleFound = readRaw(STORAGE_KEYS.bottle) === '1';
+
+  return { wishes, redeemedCouponIds, secretUnlocked, visitedLandmarks, hiddenBottleFound };
 }
 
 function persistWishes(wishes: WishLantern[]): void {
@@ -281,6 +302,10 @@ function persistVisited(ids: LandmarkId[]): void {
   writeRaw(STORAGE_KEYS.visited, JSON.stringify(ids));
 }
 
+function persistBottle(found: boolean): void {
+  writeRaw(STORAGE_KEYS.bottle, found ? '1' : '0');
+}
+
 function createId(prefix: string): string {
   const globalCrypto = typeof crypto !== 'undefined' ? crypto : undefined;
   if (globalCrypto && typeof globalCrypto.randomUUID === 'function') {
@@ -293,6 +318,12 @@ function createId(prefix: string): string {
 /* Store                                                               */
 /* ------------------------------------------------------------------ */
 
+const WEATHER_CYCLE: readonly WeatherMode[] = [
+  'normal',
+  'aurora_burst',
+  'meteor_shower',
+];
+
 const initialPersisted = readPersistedIslandState();
 
 const initialRuntime: IslandRuntimeState = {
@@ -303,10 +334,14 @@ const initialRuntime: IslandRuntimeState = {
   isWalking: false,
   bridgeRotated: false,
   atmosphereMode: 'christmas',
+  weatherMode: 'normal',
   cameraLayer: 'overview',
   cameraLayerSignal: 0,
   focusedLandmark: null,
   activeModal: null,
+  hiddenBottleModalOpen: false,
+  introDone: false,
+  travelerQuip: null,
   navigationNotice: null,
   overviewSignal: 0,
 };
@@ -316,6 +351,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   redeemedCouponIds: initialPersisted.redeemedCouponIds,
   secretUnlocked: initialPersisted.secretUnlocked,
   visitedLandmarks: initialPersisted.visitedLandmarks,
+  hiddenBottleFound: initialPersisted.hiddenBottleFound,
   demoMidnightMode: false,
   ...initialRuntime,
 
@@ -374,6 +410,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   setBridgeRotated: (rotated) => {
     set({
       bridgeRotated: rotated,
+      introDone: true,
       navigationNotice: rotated
         ? '星桥已接通，北崖观景台为你亮灯。'
         : NAVIGATION_NOTICE_BRIDGE_BLOCKED,
@@ -385,11 +422,21 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   },
 
   setAtmosphereMode: (mode) => {
-    set({ atmosphereMode: mode });
+    set({ atmosphereMode: mode, introDone: true });
   },
 
   toggleAtmosphereMode: () => {
-    set({ atmosphereMode: get().atmosphereMode === 'christmas' ? 'newyear' : 'christmas' });
+    set({
+      atmosphereMode: get().atmosphereMode === 'christmas' ? 'newyear' : 'christmas',
+      introDone: true,
+    });
+  },
+
+  cycleWeatherMode: () => {
+    const current = get().weatherMode;
+    const index = WEATHER_CYCLE.indexOf(current);
+    const next = WEATHER_CYCLE[(index + 1) % WEATHER_CYCLE.length];
+    set({ weatherMode: next, introDone: true });
   },
 
   /**
@@ -402,6 +449,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
       cameraLayerSignal: state.cameraLayerSignal + 1,
       focusedLandmark: null,
       activeModal: null,
+      introDone: true,
     }));
   },
 
@@ -413,7 +461,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     const state = get();
 
     if (state.isWalking) {
-      set({ navigationNotice: '提灯旅人还在雪路上，等他走到再安排下一站吧。' });
+      set({ navigationNotice: '提灯旅人还在雪路上，等他走到再安排下一站吧。', introDone: true });
       return;
     }
 
@@ -427,13 +475,14 @@ export const useIslandStore = create<IslandState>((set, get) => ({
         focusedLandmark: landmark,
         activeModal: landmark,
         navigationNotice: null,
+        introDone: true,
       });
       return;
     }
 
     const result = findPath(state.currentNodeId, landmark, state.bridgeRotated);
     if (result.waypoints.length === 0) {
-      set({ navigationNotice: '这条雪路暂时无法抵达，换一个地标试试吧。' });
+      set({ navigationNotice: '这条雪路暂时无法抵达，换一个地标试试吧。', introDone: true });
       return;
     }
 
@@ -449,6 +498,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
       activeModal: null,
       navigationNotice: result.blockedByBridge ? NAVIGATION_NOTICE_BRIDGE_BLOCKED : null,
       overviewSignal: shouldReturnToOverview ? state.overviewSignal + 1 : state.overviewSignal,
+      introDone: true,
     });
   },
 
@@ -492,11 +542,44 @@ export const useIslandStore = create<IslandState>((set, get) => ({
 
   openLandmarkModal: (landmark) => {
     get().markVisited(landmark);
-    set({ focusedLandmark: landmark, activeModal: landmark });
+    set({ focusedLandmark: landmark, activeModal: landmark, introDone: true });
   },
 
   closeLandmarkModal: () => {
     set({ activeModal: null });
+  },
+
+  discoverHiddenBottle: () => {
+    set({
+      hiddenBottleFound: true,
+      hiddenBottleModalOpen: true,
+      introDone: true,
+    });
+  },
+
+  closeHiddenBottleModal: () => {
+    set({ hiddenBottleModalOpen: false });
+  },
+
+  markIntroDone: () => {
+    if (!get().introDone) {
+      set({ introDone: true });
+    }
+  },
+
+  triggerTravelerQuip: () => {
+    const quips = giftConfig.travelerQuips;
+    if (quips.length === 0) {
+      return;
+    }
+    const current = get().travelerQuip;
+    const candidates = quips.length > 1 ? quips.filter((item) => item !== current) : quips;
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    set({ travelerQuip: picked, introDone: true });
+  },
+
+  clearTravelerQuip: () => {
+    set({ travelerQuip: null });
   },
 
   returnToOverview: () => {
@@ -505,6 +588,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
       cameraLayerSignal: state.cameraLayerSignal + 1,
       focusedLandmark: null,
       activeModal: null,
+      introDone: true,
       overviewSignal: state.overviewSignal + 1,
     }));
   },
@@ -519,6 +603,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
       redeemedCouponIds: [],
       secretUnlocked: false,
       visitedLandmarks: [],
+      hiddenBottleFound: false,
       demoMidnightMode: false,
       ...initialRuntime,
     });
@@ -529,6 +614,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     removeRaw(STORAGE_KEYS.redeemed);
     removeRaw(STORAGE_KEYS.secret);
     removeRaw(STORAGE_KEYS.visited);
+    removeRaw(STORAGE_KEYS.bottle);
   },
 }));
 
@@ -545,6 +631,9 @@ if (getStorage()) {
     }
     if (state.visitedLandmarks !== previousState.visitedLandmarks) {
       persistVisited(state.visitedLandmarks);
+    }
+    if (state.hiddenBottleFound !== previousState.hiddenBottleFound) {
+      persistBottle(state.hiddenBottleFound);
     }
   });
 }

@@ -21,8 +21,9 @@ import IslandTerrain from './environment/IslandTerrain';
 import IceSoilWall from './environment/IceSoilWall';
 import UndersideCavern from './environment/UndersideCavern';
 import CrystalBridge from './landmarks/CrystalBridge';
+import HiddenBottle from './landmarks/HiddenBottle';
 import Traveler from './navigation/Traveler';
-import CameraRig, { OVERVIEW_PRESET } from './CameraRig';
+import CameraRig, { INTRO_START_CAMERA_POS, OVERVIEW_PRESET } from './CameraRig';
 
 let cachedWebGLSupport: boolean | null = null;
 
@@ -164,29 +165,40 @@ function ProceduralEnvironment() {
 
 function SceneLights() {
   const atmosphereMode = useIslandStore((state) => state.atmosphereMode);
+  const weatherMode = useIslandStore((state) => state.weatherMode);
   const palette = useMemo(createDampedPalette, []);
   const ambientRef = useRef<THREE.AmbientLight>(null);
   const hemisphereRef = useRef<THREE.HemisphereLight>(null);
   const keyRef = useRef<THREE.DirectionalLight>(null);
   const backRef = useRef<THREE.DirectionalLight>(null);
+  const weatherBoostRef = useRef(0);
 
   useFrame((_, delta) => {
-    dampPalette(palette, atmosphereMode, Math.min(delta, 0.08), 1.5);
+    const safeDelta = Math.min(delta, 0.08);
+    dampPalette(palette, atmosphereMode, safeDelta, 1.5);
+    weatherBoostRef.current = THREE.MathUtils.damp(
+      weatherBoostRef.current,
+      weatherMode === 'normal' ? 0 : 1,
+      2.2,
+      safeDelta,
+    );
+    const boost = weatherBoostRef.current;
+
     if (ambientRef.current) {
       ambientRef.current.color.copy(palette.skyHorizon).lerp(AMBIENT_TINT, 0.7);
-      ambientRef.current.intensity = 0.24 + palette.mix * 0.04;
+      ambientRef.current.intensity = 0.24 + palette.mix * 0.04 + boost * 0.05;
     }
     if (hemisphereRef.current) {
       hemisphereRef.current.color.copy(palette.skyHorizon).lerp(HEMISPHERE_TINT, 0.65);
       hemisphereRef.current.groundColor.copy(palette.jellyDeep).multiplyScalar(0.8);
-      hemisphereRef.current.intensity = 0.34;
+      hemisphereRef.current.intensity = 0.34 + boost * 0.08;
     }
     if (keyRef.current) {
-      keyRef.current.intensity = 1.05;
+      keyRef.current.intensity = 1.05 + boost * 0.1;
     }
     if (backRef.current) {
       backRef.current.color.copy(palette.warmAccent);
-      backRef.current.intensity = 0.3 + palette.mix * 0.18;
+      backRef.current.intensity = 0.3 + palette.mix * 0.18 + boost * 0.2;
     }
   });
 
@@ -307,8 +319,165 @@ export function LookDevFallback() {
   );
 }
 
+const METEOR_COUNT = 12;
+
+function AuroraBurstOverlay() {
+  const geometry = useMemo(() => {
+    const count = 160;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const emerald = new THREE.Color('#4FFFB0').multiplyScalar(1.3);
+    const violet = new THREE.Color('#B388FF').multiplyScalar(1.3);
+    let seed = 2027041;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x1_0000_0000;
+    };
+
+    for (let index = 0; index < count; index += 1) {
+      const angle = random() * Math.PI * 2;
+      const radius = 34 + random() * 20;
+      positions[index * 3] = Math.cos(angle) * radius;
+      positions[index * 3 + 1] = 8 + random() * 24;
+      positions[index * 3 + 2] = Math.sin(angle) * radius;
+
+      const c = index % 2 === 0 ? emerald : violet;
+      colors[index * 3] = c.r;
+      colors[index * 3 + 1] = c.g;
+      colors[index * 3 + 2] = c.b;
+    }
+
+    const buffer = new THREE.BufferGeometry();
+    buffer.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    buffer.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return buffer;
+  }, []);
+
+  const pointsRef = useRef<THREE.Points>(null);
+
+  useFrame((state) => {
+    if (pointsRef.current) {
+      pointsRef.current.rotation.y = state.clock.elapsedTime * 0.045;
+      pointsRef.current.position.y = Math.sin(state.clock.elapsedTime * 0.6) * 0.6;
+    }
+  });
+
+  return (
+    <points ref={pointsRef} geometry={geometry} frustumCulled={false} renderOrder={-3}>
+      <pointsMaterial
+        size={0.42}
+        vertexColors
+        transparent
+        opacity={0.78}
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+        toneMapped={false}
+      />
+    </points>
+  );
+}
+
+function MeteorShowerOverlay() {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const geometry = useMemo(() => new THREE.CylinderGeometry(0.012, 0.085, 3.2, 5), []);
+  const material = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#FFFFFF',
+        transparent: true,
+        opacity: 0.9,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const meteors = useMemo(() => {
+    let seed = 998877;
+    const random = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x1_0000_0000;
+    };
+    const dir = new THREE.Vector3(-0.78, -0.45, 0.42).normalize();
+    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+
+    return Array.from({ length: METEOR_COUNT }, (_, index) => {
+      const angle = (index / METEOR_COUNT) * Math.PI * 2 + random() * 0.4;
+      const radius = 32 + random() * 18;
+      return {
+        origin: new THREE.Vector3(
+          Math.cos(angle) * radius + 12,
+          24 + random() * 14,
+          Math.sin(angle) * radius - 8,
+        ),
+        dir,
+        quat,
+        speed: 14 + random() * 10,
+        cycle: 2.2 + random() * 1.4,
+        phase: random() * 3.6,
+        color: new THREE.Color(index % 2 === 0 ? '#FFD875' : '#FF7EB3').multiplyScalar(1.65),
+      };
+    });
+  }, []);
+
+  const scratchPos = useMemo(() => new THREE.Vector3(), []);
+  const scratchScale = useMemo(() => new THREE.Vector3(), []);
+  const scratchMatrix = useMemo(() => new THREE.Matrix4(), []);
+  const scratchColor = useMemo(() => new THREE.Color(), []);
+
+  useFrame((state) => {
+    const mesh = meshRef.current;
+    if (!mesh) {
+      return;
+    }
+    const elapsed = state.clock.elapsedTime;
+    for (let index = 0; index < METEOR_COUNT; index += 1) {
+      const m = meteors[index];
+      const localT = ((elapsed + m.phase) % m.cycle) / m.cycle;
+      const travel = localT * m.speed * m.cycle;
+      const fade = Math.sin(Math.min(1, localT * 1.35) * Math.PI);
+      scratchPos.copy(m.origin).addScaledVector(m.dir, travel);
+      scratchScale.set(0.85 * fade, 0.75 + fade * 0.7, 0.85 * fade);
+      scratchMatrix.compose(scratchPos, m.quat, scratchScale);
+      mesh.setMatrixAt(index, scratchMatrix);
+      scratchColor.copy(m.color).multiplyScalar(fade);
+      mesh.setColorAt(index, scratchColor);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) {
+      mesh.instanceColor.needsUpdate = true;
+    }
+  });
+
+  return (
+    <instancedMesh
+      ref={meshRef}
+      args={[geometry, material, METEOR_COUNT]}
+      frustumCulled={false}
+      renderOrder={-2}
+    />
+  );
+}
+
+function WeatherEffects() {
+  const weatherMode = useIslandStore((state) => state.weatherMode);
+
+  if (weatherMode === 'aurora_burst') {
+    return <AuroraBurstOverlay />;
+  }
+  if (weatherMode === 'meteor_shower') {
+    return <MeteorShowerOverlay />;
+  }
+  return null;
+}
+
 export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void }) {
   const [fatal, setFatal] = useState(() => !isWebGLAvailable());
+  const initialCameraPos = useMemo(
+    () => (useIslandStore.getState().introDone ? OVERVIEW_PRESET.cameraPos : INTRO_START_CAMERA_POS),
+    [],
+  );
 
   useEffect(() => {
     if (fatal) {
@@ -331,7 +500,7 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
         dpr={[1, 2]}
         shadows="soft"
         gl={{ antialias: true, powerPreference: 'high-performance' }}
-        camera={{ position: OVERVIEW_PRESET.cameraPos, fov: 46, near: 0.1, far: 200 }}
+        camera={{ position: initialCameraPos, fov: 46, near: 0.1, far: 200 }}
         onCreated={({ gl }) => {
           gl.toneMappingExposure = 0.95;
           gl.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -344,11 +513,13 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
         <ProceduralEnvironment />
         <SceneLights />
         <AuroraSky />
+        <WeatherEffects />
         <JellySea />
         <IslandTerrain />
         <IceSoilWall />
         <UndersideCavern />
         <CrystalBridge />
+        <HiddenBottle />
         <Traveler />
         <SnowParticles />
         <CameraRig />

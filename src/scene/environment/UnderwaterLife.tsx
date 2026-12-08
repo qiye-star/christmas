@@ -1,20 +1,25 @@
 /**
- * 果冻海中层秘境（spec §2.3）：-4.6 <= y < 0 的发光冰晶珊瑚、海藻、
- * 上升气泡与 9 条沿海床缓坡环绕游动的迷你光鱼。
+ * 果冻海中层秘境（spec §2.3 / §4.1）：-4.6 <= y < 0 的发光冰晶珊瑚、海藻、
+ * 上升气泡、9 条环游发光光鱼，以及 5 只半透明脉冲发光水母。
  *
- * 所有生态位置均由 `terrainHeightAt` 反推水深后落位，确保始终悬浮在
- * 水下海床之上、透出水面仍清晰可见。
+ * - 所有生态位置均由 `terrainHeightAt` 与 `blockSDF` 校验，确保悬浮在海床之上、
+ *   圆角玻璃壁之内；
+ * - 拖曳或轻触果冻海面时，读取 `seaRipple.ts` 的 `seaScatterSignal`，让距离波源
+ *   `< 4.0` 单位的发光光鱼与水母加速四散避让，随后优雅游回原海域。
  */
 
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
+import { seaScatterSignal } from './seaRipple';
 import {
   BLOCK_HALF,
   WATER_LEVEL,
   blockSDF,
   terrainHeightAt,
 } from './seabedField';
+
+const SCATTER_RADIUS = 4.0;
 
 interface UnderwaterSpot {
   x: number;
@@ -55,6 +60,108 @@ function findUnderwaterSpots(count: number, seed: number): UnderwaterSpot[] {
   }
 
   return spots;
+}
+
+/* ------------------------------------------------------------------ */
+/* 共用惊散动力学辅助                                                  */
+/* ------------------------------------------------------------------ */
+
+interface ScatterBody {
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  velX: number;
+  velY: number;
+  velZ: number;
+  panic: number;
+  lastX: number;
+  lastZ: number;
+  initialized: boolean;
+}
+
+function createScatterBody(): ScatterBody {
+  return {
+    offsetX: 0,
+    offsetY: 0,
+    offsetZ: 0,
+    velX: 0,
+    velY: 0,
+    velZ: 0,
+    panic: 0,
+    lastX: 0,
+    lastZ: 0,
+    initialized: false,
+  };
+}
+
+function applyScatterImpulse(
+  body: ScatterBody,
+  curX: number,
+  curZ: number,
+  sourceX: number,
+  sourceZ: number,
+  strength: number,
+  phase: number,
+  maxHorizontalImpulse: number,
+  verticalDive: number,
+): void {
+  const dx = curX - sourceX;
+  const dz = curZ - sourceZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist >= SCATTER_RADIUS) {
+    return;
+  }
+
+  const prox = 1 - dist / SCATTER_RADIUS;
+  const dirX = dist > 0.05 ? dx / dist : Math.cos(phase);
+  const dirZ = dist > 0.05 ? dz / dist : Math.sin(phase);
+  const boost = prox * THREE.MathUtils.clamp(0.55 + strength * 0.78, 0.5, 1.65);
+
+  body.velX += dirX * maxHorizontalImpulse * boost;
+  body.velZ += dirZ * maxHorizontalImpulse * boost;
+  body.velY -= verticalDive * boost;
+  body.panic = Math.min(1, Math.max(body.panic, 0.45 + 0.55 * prox));
+}
+
+function stepScatterBody(
+  body: ScatterBody,
+  baseX: number,
+  baseZ: number,
+  safeDelta: number,
+  dragRate: number,
+  panicDecayRate: number,
+  minClearDepth: number,
+): { x: number; z: number } {
+  body.panic = THREE.MathUtils.damp(body.panic, 0, panicDecayRate, safeDelta);
+
+  body.offsetX += body.velX * safeDelta;
+  body.offsetY += body.velY * safeDelta;
+  body.offsetZ += body.velZ * safeDelta;
+
+  const drag = Math.exp(-dragRate * safeDelta);
+  body.velX *= drag;
+  body.velY *= drag;
+  body.velZ *= drag;
+
+  const returnRate = THREE.MathUtils.lerp(1.35, 0.35, body.panic);
+  body.offsetX = THREE.MathUtils.damp(body.offsetX, 0, returnRate, safeDelta);
+  body.offsetY = THREE.MathUtils.damp(body.offsetY, 0, returnRate * 1.25, safeDelta);
+  body.offsetZ = THREE.MathUtils.damp(body.offsetZ, 0, returnRate, safeDelta);
+
+  let x = baseX + body.offsetX;
+  let z = baseZ + body.offsetZ;
+
+  // 防止被水波惊散时穿出圆角玻璃壁或搁浅到岛坡上
+  if (blockSDF(x, z, 0.72) > 0 || terrainHeightAt(x, z) > WATER_LEVEL - minClearDepth) {
+    body.offsetX *= 0.76;
+    body.offsetZ *= 0.76;
+    body.velX *= -0.35;
+    body.velZ *= -0.35;
+    x = baseX + body.offsetX;
+    z = baseZ + body.offsetZ;
+  }
+
+  return { x, z };
 }
 
 /* ------------------------------------------------------------------ */
@@ -130,6 +237,13 @@ function CoralReef() {
       }),
     [],
   );
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+      material.dispose();
+    };
+  }, [geometry, material]);
 
   useLayoutEffect(() => {
     const mesh = meshRef.current;
@@ -212,6 +326,13 @@ function KelpForest() {
       });
     });
   }, [spots]);
+
+  useEffect(() => {
+    return () => {
+      material.dispose();
+      blades.forEach((group) => group.forEach((geo) => geo.dispose()));
+    };
+  }, [material, blades]);
 
   useFrame((state) => {
     const elapsed = state.clock.elapsedTime;
@@ -348,6 +469,13 @@ function JellyBubbles() {
     [uniforms],
   );
 
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+      material.dispose();
+    };
+  }, [geometry, material]);
+
   useFrame((state) => {
     uniforms.uTime.value = state.clock.elapsedTime;
   });
@@ -363,7 +491,7 @@ function JellyBubbles() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 迷你发光光鱼                                                        */
+/* 迷你发光光鱼（受水面扰动惊散避让）                                   */
 /* ------------------------------------------------------------------ */
 
 interface FishSchool {
@@ -379,7 +507,7 @@ interface FishSchool {
 const FISH_SCHOOLS: FishSchool[] = [
   { centerX: 9.3, centerZ: -8.4, radius: 2.6, count: 3, speed: 0.24, phase: 0.2, color: '#7BF5DD' },
   { centerX: -9.6, centerZ: 6.8, radius: 2.1, count: 2, speed: 0.2, phase: 2.4, color: '#FFD875' },
-  { centerX: 10.8, centerZ: 10.6, radius: 1.5, count: 2, speed: 0.28, phase: 4.1, color: '#FF9FD6' },
+  { centerX: 10.4, centerZ: 9.8, radius: 1.5, count: 2, speed: 0.28, phase: 4.1, color: '#FF9FD6' },
   { centerX: -9.6, centerZ: -8.8, radius: 1.5, count: 2, speed: 0.22, phase: 5.3, color: '#B99CFF' },
 ];
 
@@ -391,10 +519,13 @@ interface FishRuntime {
   depth: number;
   scale: number;
   phase: number;
+  scatter: ScatterBody;
 }
 
 function GlowFish() {
   const runtime = useRef<FishRuntime[]>([]);
+  const lastSeqRef = useRef(seaScatterSignal.current.seq);
+
   const bodyGeometry = useMemo(() => {
     const geometry = new THREE.CapsuleGeometry(0.085, 0.16, 4, 8);
     geometry.rotateX(Math.PI / 2);
@@ -411,6 +542,14 @@ function GlowFish() {
     return geometry;
   }, []);
 
+  useEffect(() => {
+    return () => {
+      bodyGeometry.dispose();
+      tailGeometry.dispose();
+      dorsalGeometry.dispose();
+    };
+  }, [bodyGeometry, tailGeometry, dorsalGeometry]);
+
   const fishes = useMemo(() => {
     const list: FishRuntime[] = [];
     FISH_SCHOOLS.forEach((school, schoolIndex) => {
@@ -423,32 +562,95 @@ function GlowFish() {
           depth: 0.62 + ((index + schoolIndex) % 3) * 0.22,
           scale: 0.9 + ((index * 7 + schoolIndex * 3) % 4) * 0.12,
           phase: index * 1.9 + schoolIndex,
+          scatter: createScatterBody(),
         });
       }
     });
     return list;
   }, []);
 
-  useFrame((state) => {
+  useFrame((state, delta) => {
     const elapsed = state.clock.elapsedTime;
+    const safeDelta = Math.min(delta, 0.05);
+    const signal = seaScatterSignal.current;
+    const hasNewImpulse = signal.seq !== lastSeqRef.current;
+    if (hasNewImpulse) {
+      lastSeqRef.current = signal.seq;
+    }
+
     runtime.current.forEach((fish) => {
       if (!fish.group) {
         return;
       }
-      const angle = fish.angleOffset + elapsed * fish.school.speed;
-      const x = fish.school.centerX + Math.cos(angle) * fish.school.radius;
-      const z = fish.school.centerZ + Math.sin(angle) * fish.school.radius;
-      const ground = terrainHeightAt(x, z);
-      const targetY = Math.max(ground + 0.5, WATER_LEVEL - fish.depth);
-      const y = Math.min(WATER_LEVEL - 0.22, targetY);
-      fish.group.position.set(x, y + Math.sin(elapsed * 1.6 + fish.phase) * 0.05, z);
 
-      const tangentX = -Math.sin(angle) * fish.school.speed;
-      const tangentZ = Math.cos(angle) * fish.school.speed;
-      fish.group.rotation.y = Math.atan2(tangentX, tangentZ);
+      const angle = fish.angleOffset + elapsed * fish.school.speed;
+      const baseX = fish.school.centerX + Math.cos(angle) * fish.school.radius;
+      const baseZ = fish.school.centerZ + Math.sin(angle) * fish.school.radius;
+
+      if (!fish.scatter.initialized) {
+        fish.scatter.lastX = baseX;
+        fish.scatter.lastZ = baseZ;
+        fish.scatter.initialized = true;
+      }
+
+      if (hasNewImpulse) {
+        applyScatterImpulse(
+          fish.scatter,
+          fish.scatter.lastX,
+          fish.scatter.lastZ,
+          signal.x,
+          signal.z,
+          signal.strength,
+          fish.phase,
+          4.4,
+          0.55,
+        );
+      }
+
+      const pos = stepScatterBody(
+        fish.scatter,
+        baseX,
+        baseZ,
+        safeDelta,
+        3.1,
+        1.05,
+        0.48,
+      );
+
+      const ground = terrainHeightAt(pos.x, pos.z);
+      const targetY =
+        Math.max(ground + 0.48, WATER_LEVEL - fish.depth + fish.scatter.offsetY);
+      const y = Math.min(WATER_LEVEL - 0.22, targetY);
+      fish.group.position.set(
+        pos.x,
+        y + Math.sin(elapsed * 1.6 + fish.phase) * 0.05,
+        pos.z,
+      );
+
+      // 朝向瞬时合成速度方向（正常环游切线 + 受惊飞窜方向）
+      const vx =
+        safeDelta > 0.0001
+          ? (pos.x - fish.scatter.lastX) / safeDelta
+          : -Math.sin(angle) * fish.school.speed;
+      const vz =
+        safeDelta > 0.0001
+          ? (pos.z - fish.scatter.lastZ) / safeDelta
+          : Math.cos(angle) * fish.school.speed;
+      if (Math.hypot(vx, vz) > 0.01) {
+        const desiredYaw = Math.atan2(vx, vz);
+        let diff = desiredYaw - fish.group.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        fish.group.rotation.y += diff * Math.min(1, safeDelta * (8 + fish.scatter.panic * 10));
+      }
+
+      fish.scatter.lastX = pos.x;
+      fish.scatter.lastZ = pos.z;
 
       if (fish.tail) {
-        fish.tail.rotation.y = Math.sin(elapsed * 7.5 + fish.phase) * 0.55;
+        const tailFreq = 7.5 + fish.scatter.panic * 14.0;
+        const tailAmp = 0.55 + fish.scatter.panic * 0.35;
+        fish.tail.rotation.y = Math.sin(elapsed * tailFreq + fish.phase) * tailAmp;
       }
     });
   });
@@ -513,6 +715,387 @@ function GlowFish() {
   );
 }
 
+/* ------------------------------------------------------------------ */
+/* 半透明脉冲发光水母（MeshPhysicalMaterial 伞帽 + 摆动触须 + 惊散）   */
+/* ------------------------------------------------------------------ */
+
+interface JellyfishConfig {
+  centerX: number;
+  centerZ: number;
+  driftRadius: number;
+  depth: number;
+  scale: number;
+  speed: number;
+  phase: number;
+  color: string;
+  coreColor: string;
+}
+
+const JELLYFISH_CONFIGS: JellyfishConfig[] = [
+  {
+    centerX: -8.6,
+    centerZ: 7.4,
+    driftRadius: 1.15,
+    depth: 1.35,
+    scale: 1.05,
+    speed: 0.14,
+    phase: 0.4,
+    color: '#FF9FD6',
+    coreColor: '#FFE5F4',
+  },
+  {
+    centerX: 8.8,
+    centerZ: -7.5,
+    driftRadius: 1.25,
+    depth: 1.45,
+    scale: 1.12,
+    speed: 0.12,
+    phase: 1.9,
+    color: '#7BF5DD',
+    coreColor: '#B8FFF0',
+  },
+  {
+    centerX: 10.2,
+    centerZ: 2.8,
+    driftRadius: 0.95,
+    depth: 1.2,
+    scale: 0.92,
+    speed: 0.16,
+    phase: 3.1,
+    color: '#FFD875',
+    coreColor: '#FFF3BA',
+  },
+  {
+    centerX: 9.8,
+    centerZ: 9.2,
+    driftRadius: 1.0,
+    depth: 1.4,
+    scale: 0.98,
+    speed: 0.13,
+    phase: 4.4,
+    color: '#B99CFF',
+    coreColor: '#E4D4FF',
+  },
+  {
+    centerX: -9.4,
+    centerZ: -8.2,
+    driftRadius: 1.1,
+    depth: 1.38,
+    scale: 1.02,
+    speed: 0.15,
+    phase: 5.7,
+    color: '#8CE8FF',
+    coreColor: '#D6FAFF',
+  },
+];
+
+interface JellyfishRuntime {
+  config: JellyfishConfig;
+  group: THREE.Group | null;
+  bellGroup: THREE.Group | null;
+  tentacles: Array<THREE.Group | null>;
+  bellMaterial: THREE.MeshPhysicalMaterial;
+  coreMaterial: THREE.MeshBasicMaterial;
+  tentacleMaterial: THREE.MeshStandardMaterial;
+  pulsePhase: number;
+  scatter: ScatterBody;
+}
+
+function GlowJellyfish() {
+  const lastSeqRef = useRef(seaScatterSignal.current.seq);
+
+  const domeGeometry = useMemo(
+    () => new THREE.SphereGeometry(0.28, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+    [],
+  );
+  const coreGeometry = useMemo(() => {
+    const geometry = new THREE.SphereGeometry(0.115, 12, 10);
+    geometry.scale(1, 0.72, 1);
+    return geometry;
+  }, []);
+  const rimGeometry = useMemo(() => {
+    const geometry = new THREE.TorusGeometry(0.262, 0.018, 8, 28);
+    geometry.rotateX(Math.PI / 2);
+    return geometry;
+  }, []);
+
+  const tentacleGeometry = useMemo(() => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0.035, -0.18, 0.02),
+      new THREE.Vector3(-0.03, -0.38, -0.025),
+      new THREE.Vector3(0.025, -0.58, 0.015),
+    ]);
+    return new THREE.TubeGeometry(curve, 12, 0.014, 5, false);
+  }, []);
+
+  const oralArmGeometry = useMemo(() => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(-0.025, -0.16, 0.025),
+      new THREE.Vector3(0.025, -0.34, -0.02),
+      new THREE.Vector3(-0.015, -0.48, 0.01),
+    ]);
+    return new THREE.TubeGeometry(curve, 10, 0.021, 5, false);
+  }, []);
+
+  const jellies = useMemo<JellyfishRuntime[]>(() => {
+    return JELLYFISH_CONFIGS.map((config) => {
+      const bellMaterial = new THREE.MeshPhysicalMaterial({
+        color: config.color,
+        emissive: new THREE.Color(config.color),
+        emissiveIntensity: 0.58,
+        roughness: 0.12,
+        metalness: 0.02,
+        transparent: true,
+        opacity: 0.64,
+        clearcoat: 1,
+        clearcoatRoughness: 0.08,
+        iridescence: 0.55,
+        iridescenceIOR: 1.32,
+        sheen: 0.75,
+        sheenColor: new THREE.Color(config.coreColor),
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+
+      const coreMaterial = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(config.coreColor).multiplyScalar(1.22),
+        transparent: true,
+        opacity: 0.85,
+        toneMapped: false,
+      });
+
+      const tentacleMaterial = new THREE.MeshStandardMaterial({
+        color: config.color,
+        emissive: config.color,
+        emissiveIntensity: 0.75,
+        roughness: 0.35,
+        transparent: true,
+        opacity: 0.64,
+        toneMapped: false,
+      });
+
+      return {
+        config,
+        group: null,
+        bellGroup: null,
+        tentacles: [],
+        bellMaterial,
+        coreMaterial,
+        tentacleMaterial,
+        pulsePhase: config.phase,
+        scatter: createScatterBody(),
+      };
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      domeGeometry.dispose();
+      coreGeometry.dispose();
+      rimGeometry.dispose();
+      tentacleGeometry.dispose();
+      oralArmGeometry.dispose();
+      jellies.forEach((jelly) => {
+        jelly.bellMaterial.dispose();
+        jelly.coreMaterial.dispose();
+        jelly.tentacleMaterial.dispose();
+      });
+    };
+  }, [
+    domeGeometry,
+    coreGeometry,
+    rimGeometry,
+    tentacleGeometry,
+    oralArmGeometry,
+    jellies,
+  ]);
+
+  const tentacleAnchors = useMemo(
+    () =>
+      Array.from({ length: 6 }, (_, index) => {
+        const angle = (index / 6) * Math.PI * 2;
+        return {
+          x: Math.cos(angle) * 0.16,
+          z: Math.sin(angle) * 0.16,
+          angle,
+        };
+      }),
+    [],
+  );
+
+  useFrame((state, delta) => {
+    const elapsed = state.clock.elapsedTime;
+    const safeDelta = Math.min(delta, 0.05);
+    const signal = seaScatterSignal.current;
+    const hasNewImpulse = signal.seq !== lastSeqRef.current;
+    if (hasNewImpulse) {
+      lastSeqRef.current = signal.seq;
+    }
+
+    jellies.forEach((jelly, jellyIdx) => {
+      if (!jelly.group) {
+        return;
+      }
+
+      const { config, scatter } = jelly;
+      const driftAngle = config.phase + elapsed * config.speed;
+      const baseX = config.centerX + Math.cos(driftAngle) * config.driftRadius;
+      const baseZ = config.centerZ + Math.sin(driftAngle * 0.85) * config.driftRadius;
+
+      if (!scatter.initialized) {
+        scatter.lastX = baseX;
+        scatter.lastZ = baseZ;
+        scatter.initialized = true;
+      }
+
+      if (hasNewImpulse) {
+        applyScatterImpulse(
+          scatter,
+          scatter.lastX,
+          scatter.lastZ,
+          signal.x,
+          signal.z,
+          signal.strength,
+          config.phase,
+          2.6,
+          0.38,
+        );
+      }
+
+      const pos = stepScatterBody(
+        scatter,
+        baseX,
+        baseZ,
+        safeDelta,
+        2.3,
+        0.9,
+        0.65,
+      );
+
+      jelly.pulsePhase += safeDelta * (2.2 + scatter.panic * 4.4);
+      const pulse = Math.sin(jelly.pulsePhase);
+      const pulseGlow = 0.5 + 0.5 * pulse;
+
+      const ground = terrainHeightAt(pos.x, pos.z);
+      const floatBob = Math.sin(jelly.pulsePhase - 0.65) * 0.095;
+      const desiredY = WATER_LEVEL - config.depth + scatter.offsetY + floatBob;
+      const y = THREE.MathUtils.clamp(desiredY, ground + 0.68, WATER_LEVEL - 0.44);
+
+      jelly.group.position.set(pos.x, y, pos.z);
+
+      // 朝游动/避让方向柔和倾斜伞帽
+      const vx = safeDelta > 0.0001 ? (pos.x - scatter.lastX) / safeDelta : 0;
+      const vz = safeDelta > 0.0001 ? (pos.z - scatter.lastZ) / safeDelta : 0;
+      const tiltZ = THREE.MathUtils.clamp(-vx * 0.14, -0.35, 0.35);
+      const tiltX = THREE.MathUtils.clamp(vz * 0.14, -0.35, 0.35);
+      jelly.group.rotation.z = THREE.MathUtils.damp(jelly.group.rotation.z, tiltZ, 4.5, safeDelta);
+      jelly.group.rotation.x = THREE.MathUtils.damp(jelly.group.rotation.x, tiltX, 4.5, safeDelta);
+      jelly.group.rotation.y = elapsed * 0.18 + jellyIdx * 1.1;
+
+      scatter.lastX = pos.x;
+      scatter.lastZ = pos.z;
+
+      if (jelly.bellGroup) {
+        const scaleXZ = 1 - 0.14 * pulse;
+        const scaleY = 1 + 0.19 * pulse;
+        jelly.bellGroup.scale.set(scaleXZ, scaleY, scaleXZ);
+      }
+
+      jelly.bellMaterial.emissiveIntensity =
+        0.48 + pulseGlow * 0.45 + scatter.panic * 0.55;
+      jelly.coreMaterial.opacity = 0.72 + pulseGlow * 0.22;
+      jelly.tentacleMaterial.emissiveIntensity =
+        0.55 + pulseGlow * 0.4 + scatter.panic * 0.5;
+
+      const tentacleSpeed = 2.6 + scatter.panic * 5.0;
+      const tentacleAmp = 0.16 + scatter.panic * 0.22;
+      jelly.tentacles.forEach((node, tentacleIndex) => {
+        if (!node) {
+          return;
+        }
+        const tPhase = elapsed * tentacleSpeed + tentacleIndex * 1.05 + config.phase;
+        node.rotation.x = Math.sin(tPhase) * tentacleAmp + pulse * 0.08;
+        node.rotation.z = Math.cos(tPhase * 0.85) * tentacleAmp;
+      });
+    });
+  });
+
+  return (
+    <group>
+      {jellies.map((jelly, jellyIndex) => (
+        <group
+          key={`jellyfish-${jellyIndex}`}
+          ref={(node) => {
+            jelly.group = node;
+          }}
+          scale={jelly.config.scale}
+          renderOrder={2}
+        >
+          <group
+            ref={(node) => {
+              jelly.bellGroup = node;
+            }}
+          >
+            <mesh
+              geometry={domeGeometry}
+              material={jelly.bellMaterial}
+              position={[0, -0.05, 0]}
+              renderOrder={2}
+            />
+            <mesh
+              geometry={rimGeometry}
+              material={jelly.tentacleMaterial}
+              position={[0, -0.045, 0]}
+              renderOrder={2}
+            />
+            <mesh
+              geometry={coreGeometry}
+              material={jelly.coreMaterial}
+              position={[0, 0.055, 0]}
+              renderOrder={2}
+            />
+          </group>
+
+          {tentacleAnchors.map((anchor, tentacleIndex) => (
+            <group
+              key={`jelly-tentacle-${jellyIndex}-${tentacleIndex}`}
+              position={[anchor.x, -0.04, anchor.z]}
+              rotation={[0, anchor.angle, 0]}
+              ref={(node) => {
+                jelly.tentacles[tentacleIndex] = node;
+              }}
+            >
+              <mesh
+                geometry={tentacleGeometry}
+                material={jelly.tentacleMaterial}
+                renderOrder={2}
+              />
+            </group>
+          ))}
+
+          {[-1, 1].map((side, oralIndex) => (
+            <group
+              key={`jelly-oral-${jellyIndex}-${oralIndex}`}
+              position={[side * 0.045, -0.02, 0]}
+              ref={(node) => {
+                jelly.tentacles[6 + oralIndex] = node;
+              }}
+            >
+              <mesh
+                geometry={oralArmGeometry}
+                material={jelly.tentacleMaterial}
+                renderOrder={2}
+              />
+            </group>
+          ))}
+        </group>
+      ))}
+    </group>
+  );
+}
+
 export default function UnderwaterLife() {
   return (
     <group>
@@ -520,6 +1103,7 @@ export default function UnderwaterLife() {
       <KelpForest />
       <JellyBubbles />
       <GlowFish />
+      <GlowJellyfish />
     </group>
   );
 }

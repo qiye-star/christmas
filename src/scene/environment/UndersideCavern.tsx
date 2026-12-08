@@ -7,7 +7,10 @@
 
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
+import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
+import { useIslandStore } from '../../state/useIslandStore';
+import type { WeatherMode } from '../../state/useIslandStore';
 import {
   BLOCK_BOTTOM,
   BLOCK_HALF,
@@ -141,79 +144,262 @@ function HangingCrystals() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 中央星光核心                                                        */
+/* 中央星光核心（可点击循环切换全岛天象）                                */
 /* ------------------------------------------------------------------ */
 
+interface WeatherCorePalette {
+  inner: THREE.Color;
+  aura: THREE.Color;
+  ringA: THREE.Color;
+  ringB: THREE.Color;
+  light: THREE.Color;
+  glow: number;
+  auraOpacity: number;
+  intensity: number;
+  spinSpeed: number;
+}
+
+const WEATHER_CORE_PRESETS: Record<WeatherMode, WeatherCorePalette> = {
+  normal: {
+    inner: new THREE.Color('#FFE7A0'),
+    aura: new THREE.Color('#FFD875'),
+    ringA: new THREE.Color('#9EFFEB'),
+    ringB: new THREE.Color('#FF8EC7'),
+    light: new THREE.Color('#FFD875'),
+    glow: 1.7,
+    auraOpacity: 0.09,
+    intensity: 5.2,
+    spinSpeed: 1.0,
+  },
+  aurora_burst: {
+    inner: new THREE.Color('#6DFFC6'),
+    aura: new THREE.Color('#4FFFB0'),
+    ringA: new THREE.Color('#4FFFB0'),
+    ringB: new THREE.Color('#B388FF'),
+    light: new THREE.Color('#4FFFB0'),
+    glow: 2.15,
+    auraOpacity: 0.16,
+    intensity: 7.4,
+    spinSpeed: 2.2,
+  },
+  meteor_shower: {
+    inner: new THREE.Color('#FFE5AE'),
+    aura: new THREE.Color('#FF8EC7'),
+    ringA: new THREE.Color('#FFD875'),
+    ringB: new THREE.Color('#FF7EB3'),
+    light: new THREE.Color('#FFC6E0'),
+    glow: 2.45,
+    auraOpacity: 0.18,
+    intensity: 8.2,
+    spinSpeed: 3.1,
+  },
+};
+
+const PULSE_DURATION = 0.85;
+
 function StarCore() {
+  const weatherMode = useIslandStore((state) => state.weatherMode);
+
   const groupRef = useRef<THREE.Group>(null);
   const innerRef = useRef<THREE.Mesh>(null);
+  const auraRef = useRef<THREE.Mesh>(null);
   const ringARef = useRef<THREE.Mesh>(null);
   const ringBRef = useRef<THREE.Mesh>(null);
+  const pulseRingRef = useRef<THREE.Mesh>(null);
   const lightRef = useRef<THREE.PointLight>(null);
 
-  useFrame((state) => {
+  const innerMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FFE7A0').multiplyScalar(1.7),
+        toneMapped: false,
+      }),
+    [],
+  );
+  const auraMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#FFD875',
+        transparent: true,
+        opacity: 0.09,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const ringAMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#9EFFEB').multiplyScalar(1.25),
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const ringBMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FF8EC7').multiplyScalar(1.15),
+        transparent: true,
+        opacity: 0.58,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const pulseMaterial = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FFE494').multiplyScalar(1.6),
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const currentColors = useMemo(
+    () => ({
+      inner: WEATHER_CORE_PRESETS.normal.inner.clone(),
+      aura: WEATHER_CORE_PRESETS.normal.aura.clone(),
+      ringA: WEATHER_CORE_PRESETS.normal.ringA.clone(),
+      ringB: WEATHER_CORE_PRESETS.normal.ringB.clone(),
+      light: WEATHER_CORE_PRESETS.normal.light.clone(),
+    }),
+    [],
+  );
+  const spinAngleRef = useRef(0);
+  const spinSpeedRef = useRef(1);
+  const glowRef = useRef(1.7);
+  const auraOpacityRef = useRef(0.09);
+  const intensityRef = useRef(5.2);
+  const pulseProgressRef = useRef(1);
+
+  const handleCoreClick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    pulseProgressRef.current = 0;
+    useIslandStore.getState().cycleWeatherMode();
+  };
+
+  useFrame((state, delta) => {
     const elapsed = state.clock.elapsedTime;
+    const safeDelta = Math.min(delta, 0.08);
+    const preset = WEATHER_CORE_PRESETS[weatherMode];
+    const blend = 1 - Math.exp(-3.4 * safeDelta);
+
+    currentColors.inner.lerp(preset.inner, blend);
+    currentColors.aura.lerp(preset.aura, blend);
+    currentColors.ringA.lerp(preset.ringA, blend);
+    currentColors.ringB.lerp(preset.ringB, blend);
+    currentColors.light.lerp(preset.light, blend);
+
+    spinSpeedRef.current = THREE.MathUtils.damp(spinSpeedRef.current, preset.spinSpeed, 3.4, safeDelta);
+    glowRef.current = THREE.MathUtils.damp(glowRef.current, preset.glow, 3.4, safeDelta);
+    auraOpacityRef.current = THREE.MathUtils.damp(
+      auraOpacityRef.current,
+      preset.auraOpacity,
+      3.4,
+      safeDelta,
+    );
+    intensityRef.current = THREE.MathUtils.damp(intensityRef.current, preset.intensity, 3.4, safeDelta);
+
+    spinAngleRef.current += safeDelta * spinSpeedRef.current;
+    const spin = spinAngleRef.current;
+
+    let pulseScale = 0;
+    let pulseIntensity = 0;
+    if (pulseProgressRef.current < 1) {
+      pulseProgressRef.current = Math.min(1, pulseProgressRef.current + safeDelta / PULSE_DURATION);
+      const p = pulseProgressRef.current;
+      const eased = 1 - Math.pow(1 - p, 2.5);
+      pulseScale = Math.sin(p * Math.PI) * 0.45;
+      pulseIntensity = Math.sin(p * Math.PI) * 4.5;
+
+      if (pulseRingRef.current) {
+        pulseRingRef.current.visible = true;
+        pulseRingRef.current.scale.setScalar(0.75 + eased * 2.75);
+        pulseMaterial.color.copy(currentColors.ringA).multiplyScalar(1.65);
+        pulseMaterial.opacity = (1 - p) * 0.72;
+      }
+    } else if (pulseRingRef.current) {
+      pulseRingRef.current.visible = false;
+      pulseMaterial.opacity = 0;
+    }
+
+    innerMaterial.color.copy(currentColors.inner).multiplyScalar(glowRef.current);
+    auraMaterial.color.copy(currentColors.aura);
+    auraMaterial.opacity = auraOpacityRef.current + pulseScale * 0.14;
+    ringAMaterial.color.copy(currentColors.ringA).multiplyScalar(1.25 + (spinSpeedRef.current - 1) * 0.2);
+    ringBMaterial.color.copy(currentColors.ringB).multiplyScalar(1.15 + (spinSpeedRef.current - 1) * 0.22);
+
     if (groupRef.current) {
       groupRef.current.position.y = CORE_Y + Math.sin(elapsed * 0.7) * 0.12;
     }
     if (innerRef.current) {
-      innerRef.current.rotation.y = elapsed * 0.4;
-      innerRef.current.rotation.x = elapsed * 0.22;
+      innerRef.current.rotation.y = spin * 0.4;
+      innerRef.current.rotation.x = spin * 0.22;
+      innerRef.current.scale.setScalar(1 + pulseScale);
+    }
+    if (auraRef.current) {
+      auraRef.current.scale.setScalar(1 + pulseScale * 1.15);
     }
     if (ringARef.current) {
-      ringARef.current.rotation.z = elapsed * 0.35;
+      ringARef.current.rotation.z = spin * 0.35;
       ringARef.current.rotation.x = Math.PI / 2 + Math.sin(elapsed * 0.5) * 0.2;
+      ringARef.current.scale.setScalar(1 + pulseScale * 0.35);
     }
     if (ringBRef.current) {
-      ringBRef.current.rotation.z = -elapsed * 0.26;
+      ringBRef.current.rotation.z = -spin * 0.26;
       ringBRef.current.rotation.x = Math.PI / 2.6 + Math.cos(elapsed * 0.4) * 0.18;
+      ringBRef.current.scale.setScalar(1 + pulseScale * 0.4);
     }
     if (lightRef.current) {
-      lightRef.current.intensity = 5.2 + Math.sin(elapsed * 1.3) * 1.1;
+      lightRef.current.color.copy(currentColors.light);
+      lightRef.current.intensity =
+        intensityRef.current + Math.sin(elapsed * 1.3) * 1.1 + pulseIntensity;
     }
   });
 
   return (
-    <group ref={groupRef} position={[0, CORE_Y, 0]}>
-      <mesh ref={innerRef}>
-        <icosahedronGeometry args={[0.52, 1]} />
-        <meshBasicMaterial
-          color={new THREE.Color('#FFE7A0').multiplyScalar(1.7)}
-          toneMapped={false}
-        />
-      </mesh>
+    <group
+      ref={groupRef}
+      position={[0, CORE_Y, 0]}
+      onClick={handleCoreClick}
+      onPointerOver={(event) => {
+        event.stopPropagation();
+        document.body.style.cursor = 'pointer';
+      }}
+      onPointerOut={() => {
+        document.body.style.cursor = '';
+      }}
+    >
+      {/* 透明点击碰撞球，方便切到晶洞底座后轻触切换气象 */}
       <mesh>
+        <sphereGeometry args={[1.45, 12, 10]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+      <mesh ref={innerRef} material={innerMaterial}>
+        <icosahedronGeometry args={[0.52, 1]} />
+      </mesh>
+      <mesh ref={auraRef} material={auraMaterial}>
         <sphereGeometry args={[0.9, 16, 12]} />
-        <meshBasicMaterial
-          color="#FFD875"
-          transparent
-          opacity={0.09}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-          toneMapped={false}
-        />
       </mesh>
-      <mesh ref={ringARef} rotation={[Math.PI / 2, 0, 0]}>
+      <mesh ref={ringARef} rotation={[Math.PI / 2, 0, 0]} material={ringAMaterial}>
         <torusGeometry args={[1.15, 0.022, 8, 48]} />
-        <meshBasicMaterial
-          color={new THREE.Color('#9EFFEB').multiplyScalar(1.25)}
-          transparent
-          opacity={0.72}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-          toneMapped={false}
-        />
       </mesh>
-      <mesh ref={ringBRef} rotation={[Math.PI / 2.6, 0, 0]}>
+      <mesh ref={ringBRef} rotation={[Math.PI / 2.6, 0, 0]} material={ringBMaterial}>
         <torusGeometry args={[1.72, 0.018, 8, 52]} />
-        <meshBasicMaterial
-          color={new THREE.Color('#FF8EC7').multiplyScalar(1.15)}
-          transparent
-          opacity={0.58}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-          toneMapped={false}
-        />
+      </mesh>
+      <mesh ref={pulseRingRef} material={pulseMaterial} visible={false}>
+        <sphereGeometry args={[0.85, 18, 14]} />
       </mesh>
       <pointLight
         ref={lightRef}

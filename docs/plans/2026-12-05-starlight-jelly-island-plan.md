@@ -19,11 +19,11 @@
 
 ## 第一阶段精修（Look-Dev v3）：原版物理果冻海、极光雪晶、`.glb` 资产管线与活体彩蛋
 
-- [ ] T-12 1:1 移植 `island-jelly` 160×160 实时波动方程果冻海、FBM 极光光幕与六角冰晶雪花 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
+- [x] T-12 1:1 移植 `island-jelly` 160×160 实时波动方程果冻海、FBM 极光光幕与六角冰晶雪花 · [2026-12-05-starlight-jelly-island-design.md §2](../specs/2026-12-05-starlight-jelly-island-design.md#2-视觉系统与果冻海群岛契约) · 3h
   验收：手指/鼠标在果冻海面拖曳可掀起真实物理反射波纹并惊散海底鱼群；极光呈现柔和域扭曲 FBM 褶皱并附弯月银河；雪花为 4 种高清六角冰晶旋转贴图；零 Shader 报错且 `tsc/build` 通过。
-- [ ] T-13 建立 `ModelSlot` `.glb` 手办模型管线与自动归一化降级底座 · [2026-12-05-starlight-jelly-island-design.md §7](../specs/2026-12-05-starlight-jelly-island-design.md#7-外部-3d-模型管线与-remotion-视频--ai-视觉素材契约) · 2h
+- [x] T-13 建立 `ModelSlot` `.glb` 手办模型管线与自动归一化降级底座 · [2026-12-05-starlight-jelly-island-design.md §7](../specs/2026-12-05-starlight-jelly-island-design.md#7-外部-3d-模型管线与-remotion-视频--ai-视觉素材契约) · 2h
   验收：创建 `src/config/modelManifest.ts` 与 `ModelSlot`（含 Draco 加载、包围盒高度归一化、阴影挂接与失败静默降级），运行 `npm test` 验证缺失/损坏模型优雅回退且无未捕获异常。
-- [ ] T-14 升级灵动主角（雪精灵跟班/待机动作/吐槽气泡）、全岛微互动与三层隐藏寻宝彩蛋 · [2026-12-05-starlight-jelly-island-design.md §4](../specs/2026-12-05-starlight-jelly-island-design.md#4-7-大地标-3d-表现与交互契约) · 3h
+- [x] T-14 升级灵动主角（雪精灵跟班/待机动作/吐槽气泡）、全岛微互动与三层隐藏寻宝彩蛋 · [2026-12-05-starlight-jelly-island-design.md §4](../specs/2026-12-05-starlight-jelly-island-design.md#4-7-大地标-3d-表现与交互契约) · 3h
   验收：首次入场播放 2s 魔盒俯冲运镜；主角带发光雪精灵跟班且静止 3s 触发待机哈气、点击弹吐槽气泡；戳松树落雪、戳烟囱冒爱心烟圈、海底可点漂流瓶、晶洞星核可切极光爆发/流星雨。
 - [!] T-15 接入 AI 3D 精雕 `.glb` 手办资产包（阻塞于 [Q-002](../questions.md#q-002)） · [2026-12-05-starlight-jelly-island-design.md §7](../specs/2026-12-05-starlight-jelly-island-design.md#7-外部-3d-模型管线与-remotion-视频--ai-视觉素材契约) · 2h
   验收：`public/models/` 放入主角/木屋/萌宠/扭蛋机/邮筒/松树压缩 `.glb`（单文件 `<= 800KB`）后，在手机视口下全部正常渲染、贴地对齐且帧率稳定。

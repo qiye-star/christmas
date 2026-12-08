@@ -1,6 +1,8 @@
 /**
- * 多层自由运镜（spec §3.3）。
+ * 多层自由运镜 + 首次 2.0s 魔盒俯冲入场（spec §3.3 / §4.1）。
  *
+ * - 首次进入（`!introDone`）：自高空全景 `[28, 26, 30]` 平滑俯冲约 2.0s 至 `overview` 机位；
+ *   用户只要开始拖拽、滚轮或点击任意按钮/地标，立即中断开场运镜并标记 `introDone`；
  * - 全景：OrbitControls 禁平移，俯仰放宽到 0.28..1.92、距离 8..46，
  *   触屏阻尼 0.055 / 旋转速度 0.72；
  * - 三层视角：overview / underwater / underside 预设机位；
@@ -8,7 +10,7 @@
  * - 竖屏自动按距离放缩，保证 26 × 26 果冻方盒完整居中。
  */
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { ElementRef } from 'react';
@@ -21,6 +23,10 @@ export interface CameraPreset {
   cameraPos: [number, number, number];
   targetPos: [number, number, number];
 }
+
+export const INTRO_START_CAMERA_POS: [number, number, number] = [28, 26, 30];
+export const INTRO_START_TARGET_POS: [number, number, number] = [0, 2.8, 0];
+const INTRO_DURATION_SEC = 2.0;
 
 export const CAMERA_LAYER_PRESETS: Record<CameraLayerPreset, CameraPreset> = {
   overview: { cameraPos: [17.5, 13.5, 18.5], targetPos: [0, 1.2, -0.8] },
@@ -69,10 +75,13 @@ const MIN_POLAR = 0.28;
 const MAX_POLAR = 1.92;
 
 export default function CameraRig() {
-  const { camera, size } = useThree();
+  const { camera, size, gl } = useThree();
   const controlsRef = useRef<ElementRef<typeof OrbitControls>>(null);
 
+  const introDone = useIslandStore((state) => state.introDone);
   const focusedLandmark = useIslandStore((state) => state.focusedLandmark);
+  const activeModal = useIslandStore((state) => state.activeModal);
+  const isWalking = useIslandStore((state) => state.isWalking);
   const overviewSignal = useIslandStore((state) => state.overviewSignal);
   const cameraLayer = useIslandStore((state) => state.cameraLayer);
   const cameraLayerSignal = useIslandStore((state) => state.cameraLayerSignal);
@@ -84,7 +93,14 @@ export default function CameraRig() {
   const desiredTarget = useRef(new THREE.Vector3(...OVERVIEW_PRESET.targetPos));
   const transitioning = useRef(false);
   const lastOverviewSignal = useRef(overviewSignal);
-  const lastLayerSignal = useRef(-1);
+  const lastLayerSignal = useRef(introDone ? -1 : cameraLayerSignal);
+
+  const introActiveRef = useRef(!introDone);
+  const introElapsedRef = useRef(0);
+  const introStartCamera = useRef(new THREE.Vector3(...INTRO_START_CAMERA_POS));
+  const introStartTarget = useMemo(() => new THREE.Vector3(...INTRO_START_TARGET_POS), []);
+  const introEndTarget = useMemo(() => new THREE.Vector3(...OVERVIEW_PRESET.targetPos), []);
+  const introEndCamera = useMemo(() => new THREE.Vector3(), []);
 
   const applyPreset = useCallback((preset: CameraPreset, boost: number) => {
     const target = new THREE.Vector3(...preset.targetPos);
@@ -94,6 +110,42 @@ export default function CameraRig() {
     desiredTarget.current.copy(target);
     desiredCamera.current.copy(target).add(offset);
     transitioning.current = true;
+  }, []);
+
+  const cancelIntro = useCallback(() => {
+    if (!introActiveRef.current) {
+      return;
+    }
+    introActiveRef.current = false;
+    const controls = controlsRef.current;
+    if (controls) {
+      controls.enabled = true;
+      controls.maxDistance = MAX_DISTANCE;
+      controls.update();
+    }
+    if (!useIslandStore.getState().introDone) {
+      useIslandStore.getState().markIntroDone();
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (introDone) {
+      return;
+    }
+    const startBoost = isPortrait ? 1.15 : 1;
+    introStartCamera.current
+      .set(...INTRO_START_CAMERA_POS)
+      .sub(introStartTarget)
+      .multiplyScalar(startBoost)
+      .add(introStartTarget);
+    camera.position.copy(introStartCamera.current);
+    camera.lookAt(introStartTarget);
+    if (controlsRef.current) {
+      controlsRef.current.target.copy(introStartTarget);
+      controlsRef.current.maxDistance = 80;
+    }
+    // 仅在首次挂载时放置入场高空起点。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -106,22 +158,38 @@ export default function CameraRig() {
     }
   }, [camera, isPortrait]);
 
+  /* 用户外部交互（点击地标/按钮）时立即取消开场运镜 */
+  useEffect(() => {
+    if (
+      introActiveRef.current &&
+      (introDone ||
+        focusedLandmark !== null ||
+        activeModal !== null ||
+        isWalking ||
+        cameraLayer !== 'overview')
+    ) {
+      cancelIntro();
+    }
+  }, [introDone, focusedLandmark, activeModal, isWalking, cameraLayer, cancelIntro]);
+
   /* 三层视角切换 */
   useEffect(() => {
     if (lastLayerSignal.current === cameraLayerSignal) {
       return;
     }
     lastLayerSignal.current = cameraLayerSignal;
+    cancelIntro();
     applyPreset(CAMERA_LAYER_PRESETS[cameraLayer], portraitBoost);
-  }, [cameraLayer, cameraLayerSignal, portraitBoost, applyPreset]);
+  }, [cameraLayer, cameraLayerSignal, portraitBoost, applyPreset, cancelIntro]);
 
   /* 地标聚焦 */
   useEffect(() => {
     if (!focusedLandmark) {
       return;
     }
+    cancelIntro();
     applyPreset(CAMERA_PRESETS[focusedLandmark], isPortrait ? 1.1 : 1);
-  }, [focusedLandmark, isPortrait, applyPreset]);
+  }, [focusedLandmark, isPortrait, applyPreset, cancelIntro]);
 
   /* 「回到全景」 */
   useEffect(() => {
@@ -129,11 +197,15 @@ export default function CameraRig() {
       return;
     }
     lastOverviewSignal.current = overviewSignal;
+    cancelIntro();
     applyPreset(CAMERA_LAYER_PRESETS.overview, portraitBoost);
-  }, [overviewSignal, portraitBoost, applyPreset]);
+  }, [overviewSignal, portraitBoost, applyPreset, cancelIntro]);
 
   /* 竖屏 / 横屏切换时重新适配当前视角 */
   useEffect(() => {
+    if (introActiveRef.current || !useIslandStore.getState().introDone) {
+      return;
+    }
     if (useIslandStore.getState().focusedLandmark) {
       return;
     }
@@ -150,6 +222,32 @@ export default function CameraRig() {
     [],
   );
 
+  /* 捕获阶段监听拖拽/滚轮，确保首帧拖拽就能零阻滞接管控制权 */
+  useEffect(() => {
+    const domElement = gl.domElement;
+    const handlePointerOrWheel = () => {
+      if (introActiveRef.current) {
+        cancelIntro();
+      }
+    };
+    domElement.addEventListener('pointerdown', handlePointerOrWheel, {
+      capture: true,
+      passive: true,
+    });
+    domElement.addEventListener('wheel', handlePointerOrWheel, {
+      capture: true,
+      passive: true,
+    });
+    return () => {
+      domElement.removeEventListener('pointerdown', handlePointerOrWheel, {
+        capture: true,
+      });
+      domElement.removeEventListener('wheel', handlePointerOrWheel, {
+        capture: true,
+      });
+    };
+  }, [gl, cancelIntro]);
+
   useEffect(() => {
     const controls = controlsRef.current;
     if (!controls) {
@@ -157,6 +255,9 @@ export default function CameraRig() {
     }
 
     const handleStart = () => {
+      if (introActiveRef.current) {
+        cancelIntro();
+      }
       if (useIslandStore.getState().focusedLandmark) {
         useIslandStore.getState().setFocusedLandmark(null);
         useIslandStore.getState().closeLandmarkModal();
@@ -168,7 +269,7 @@ export default function CameraRig() {
     return () => {
       controls.removeEventListener('start', handleStart);
     };
-  }, []);
+  }, [cancelIntro]);
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
@@ -177,6 +278,38 @@ export default function CameraRig() {
     }
 
     const safeDelta = Math.min(delta, 0.08);
+
+    if (introActiveRef.current) {
+      if (useIslandStore.getState().introDone) {
+        cancelIntro();
+      } else {
+        controls.enabled = false;
+        introElapsedRef.current += safeDelta;
+        const progress = Math.min(1, introElapsedRef.current / INTRO_DURATION_SEC);
+        const eased = 1 - Math.pow(1 - progress, 3);
+
+        introEndCamera
+          .set(...OVERVIEW_PRESET.cameraPos)
+          .sub(introEndTarget)
+          .multiplyScalar(portraitBoost)
+          .add(introEndTarget);
+
+        camera.position.lerpVectors(introStartCamera.current, introEndCamera, eased);
+        controls.target.lerpVectors(introStartTarget, introEndTarget, eased);
+        camera.lookAt(controls.target);
+
+        if (progress >= 1) {
+          camera.position.copy(introEndCamera);
+          controls.target.copy(introEndTarget);
+          introActiveRef.current = false;
+          controls.enabled = true;
+          controls.maxDistance = MAX_DISTANCE;
+          controls.update();
+          useIslandStore.getState().markIntroDone();
+        }
+        return;
+      }
+    }
 
     if (transitioning.current) {
       controls.enabled = false;

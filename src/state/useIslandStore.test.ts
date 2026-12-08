@@ -88,6 +88,18 @@ describe('§5.1 giftConfig 配置完整性', () => {
     expect(giftConfig.letters.secretLetter.paragraphs.length).toBeGreaterThan(0);
 
     expect(giftConfig.seedWishes).toHaveLength(3);
+
+    expect(giftConfig.travelerQuips).toHaveLength(6);
+    for (const quip of giftConfig.travelerQuips) {
+      expect(quip.length).toBeGreaterThan(0);
+    }
+
+    expect(giftConfig.hiddenBottle.title.length).toBeGreaterThan(0);
+    expect(giftConfig.hiddenBottle.message.length).toBeGreaterThan(0);
+    expect(giftConfig.hiddenBottle.bonusCouponTitle.length).toBeGreaterThan(0);
+
+    expect(giftConfig.videos.memoriesUrl).toBe('/videos/memories-2026.mp4');
+    expect(giftConfig.videos.finaleUrl).toBe('/videos/finale-2027.mp4');
   });
 });
 
@@ -148,9 +160,9 @@ describe('§5.2 密信暗号与时间解锁', () => {
     expect(window.localStorage.getItem(STORAGE_KEYS.secret)).toBe('1');
   });
 
-  it('错误码集合覆盖 spec 规定的 6 种情况', () => {
-    expect(APP_ERROR_CODES).toHaveLength(6);
-    expect(new Set(APP_ERROR_CODES).size).toBe(6);
+  it('错误码集合覆盖 spec 规定的 8 种情况', () => {
+    expect(APP_ERROR_CODES).toHaveLength(8);
+    expect(new Set(APP_ERROR_CODES).size).toBe(8);
     expect(APP_ERROR_CODES).toEqual(
       expect.arrayContaining([
         'WEBGL_UNSUPPORTED',
@@ -159,6 +171,8 @@ describe('§5.2 密信暗号与时间解锁', () => {
         'SECRET_EMPTY',
         'SECRET_MISMATCH',
         'EXPORT_FAILED',
+        'MODEL_LOAD_FAILED',
+        'VIDEO_LOAD_FAILED',
       ]),
     );
   });
@@ -262,6 +276,7 @@ describe('§5.2 愿望、核销与探索持久化', () => {
       STORAGE_KEYS.visited,
       JSON.stringify(['tree', 'tree', 'unknown-place']),
     );
+    window.localStorage.setItem(STORAGE_KEYS.bottle, '1');
 
     useIslandStore.getState().hydrateFromStorage();
 
@@ -270,16 +285,18 @@ describe('§5.2 愿望、核销与探索持久化', () => {
     expect(state.redeemedCouponIds).toEqual(['coupon-a']);
     expect(state.secretUnlocked).toBe(true);
     expect(state.visitedLandmarks).toEqual(['tree']);
+    expect(state.hiddenBottleFound).toBe(true);
 
     expect(readPersistedIslandState()).toMatchObject({
       wishes: [seededWish],
       redeemedCouponIds: ['coupon-a'],
       secretUnlocked: true,
       visitedLandmarks: ['tree'],
+      hiddenBottleFound: true,
     });
   });
 
-  it('resetAll 清空内存状态并移除四个存储键', () => {
+  it('resetAll 清空内存状态并移除五个存储键', () => {
     useIslandStore.getState().addWish({
       author: '小满',
       text: '临时愿望',
@@ -288,6 +305,9 @@ describe('§5.2 愿望、核销与探索持久化', () => {
     useIslandStore.getState().redeemCoupon(giftConfig.coupons[0].id);
     useIslandStore.getState().unlockSecret();
     useIslandStore.getState().markVisited('cabin');
+    useIslandStore.getState().discoverHiddenBottle();
+    useIslandStore.getState().cycleWeatherMode();
+    useIslandStore.getState().triggerTravelerQuip();
     useIslandStore.getState().setDemoMidnightMode(true);
 
     useIslandStore.getState().resetAll();
@@ -297,10 +317,70 @@ describe('§5.2 愿望、核销与探索持久化', () => {
     expect(state.redeemedCouponIds).toEqual([]);
     expect(state.secretUnlocked).toBe(false);
     expect(state.visitedLandmarks).toEqual([]);
+    expect(state.hiddenBottleFound).toBe(false);
+    expect(state.hiddenBottleModalOpen).toBe(false);
+    expect(state.weatherMode).toBe('normal');
+    expect(state.introDone).toBe(false);
+    expect(state.travelerQuip).toBeNull();
     expect(state.demoMidnightMode).toBe(false);
 
     for (const key of Object.values(STORAGE_KEYS)) {
       expect(window.localStorage.getItem(key)).toBeNull();
     }
+  });
+});
+
+describe('§4.1 三层隐藏彩蛋与角色互动状态', () => {
+  it('发现海底漂流瓶后打开弹窗并持久化至 starlight_island_bottle_v1', () => {
+    expect(STORAGE_KEYS.bottle).toBe('starlight_island_bottle_v1');
+    expect(useIslandStore.getState().hiddenBottleFound).toBe(false);
+    expect(useIslandStore.getState().hiddenBottleModalOpen).toBe(false);
+
+    useIslandStore.getState().discoverHiddenBottle();
+
+    expect(useIslandStore.getState().hiddenBottleFound).toBe(true);
+    expect(useIslandStore.getState().hiddenBottleModalOpen).toBe(true);
+    expect(window.localStorage.getItem(STORAGE_KEYS.bottle)).toBe('1');
+
+    useIslandStore.getState().closeHiddenBottleModal();
+    expect(useIslandStore.getState().hiddenBottleModalOpen).toBe(false);
+    expect(useIslandStore.getState().hiddenBottleFound).toBe(true);
+  });
+
+  it('cycleWeatherMode 在三种全岛天象间循环切换', () => {
+    expect(useIslandStore.getState().weatherMode).toBe('normal');
+
+    useIslandStore.getState().cycleWeatherMode();
+    expect(useIslandStore.getState().weatherMode).toBe('aurora_burst');
+
+    useIslandStore.getState().cycleWeatherMode();
+    expect(useIslandStore.getState().weatherMode).toBe('meteor_shower');
+
+    useIslandStore.getState().cycleWeatherMode();
+    expect(useIslandStore.getState().weatherMode).toBe('normal');
+  });
+
+  it('triggerTravelerQuip 随机产出吐槽气泡并可清空，markIntroDone 标记开场完成', () => {
+    expect(useIslandStore.getState().travelerQuip).toBeNull();
+    expect(useIslandStore.getState().introDone).toBe(false);
+
+    useIslandStore.getState().triggerTravelerQuip();
+    const first = useIslandStore.getState().travelerQuip;
+    expect(first).not.toBeNull();
+    expect(giftConfig.travelerQuips).toContain(first);
+    expect(useIslandStore.getState().introDone).toBe(true);
+
+    useIslandStore.getState().triggerTravelerQuip();
+    const second = useIslandStore.getState().travelerQuip;
+    expect(giftConfig.travelerQuips).toContain(second);
+    expect(second).not.toBe(first);
+
+    useIslandStore.getState().clearTravelerQuip();
+    expect(useIslandStore.getState().travelerQuip).toBeNull();
+
+    useIslandStore.getState().resetAll();
+    expect(useIslandStore.getState().introDone).toBe(false);
+    useIslandStore.getState().markIntroDone();
+    expect(useIslandStore.getState().introDone).toBe(true);
   });
 });

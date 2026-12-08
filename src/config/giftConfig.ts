@@ -69,6 +69,16 @@ export interface GiftConfig {
     };
   };
   seedWishes: Array<{ id: string; author: string; text: string; color: string }>;
+  travelerQuips: string[];
+  hiddenBottle: {
+    title: string;
+    message: string;
+    bonusCouponTitle: string;
+  };
+  videos: {
+    memoriesUrl: string;
+    finaleUrl: string;
+  };
 }
 
 export const giftConfig: GiftConfig = {
@@ -350,4 +360,25 @@ export const giftConfig: GiftConfig = {
       color: '#FF8EC7',
     },
   ],
+
+  travelerQuips: [
+    '走累了，待会儿该找你兑换一杯热奶茶！',
+    '雪落下来啦，但愿你今年每天都有好心情~',
+    '如果今天有点累，就让我替你提一会儿灯吧。',
+    '偷偷告诉你，东岸海底好像藏着一只会发光的漂流瓶哦！',
+    '别看我走得慢，我的脚印可是纯金限定的！',
+    '2027 快到了，今年也请继续多多关照这位老朋友~',
+  ],
+
+  hiddenBottle: {
+    title: '海底发光漂流瓶 · 隐藏冷笑话',
+    message:
+      '为什么雪人从来不跟朋友冷战？因为只要聊两句热乎的就先化了！恭喜你在果冻海深处捡到这枚彩蛋，祝你的 2027 像果冻一样 Q 弹又发光。',
+    bonusCouponTitle: '隐藏加码券 · 免单热奶茶一杯（加倍芋圆版）',
+  },
+
+  videos: {
+    memoriesUrl: '/videos/memories-2026.mp4',
+    finaleUrl: '/videos/finale-2027.mp4',
+  },
 };

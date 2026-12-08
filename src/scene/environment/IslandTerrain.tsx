@@ -6,13 +6,16 @@
  * 顶点色过渡（积雪 → 冰蓝岩壁 → 水下暗礁），并叠加星芒感应阵便于 Look-Dev 辨认。
  */
 
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
+import type { ThreeEvent } from '@react-three/fiber';
 import { RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
+import ModelSlot from '../components/ModelSlot';
 import { LANDMARK_META } from '../../config/landmarkMeta';
 import { PATH_NODES, findPath } from '../navigation/pathGraph';
-import { travelerRuntimePosition } from '../../state/useIslandStore';
+import { travelerRuntimePosition, useIslandStore } from '../../state/useIslandStore';
+import { triggerSeaRipple } from './seaRipple';
 import { createSeabedTerrainGeometry, terrainHeightAt } from './seabedField';
 import { createPineGeometry } from '../geometry/pineGeometry';
 import { createRoundedSlabGeometry } from '../geometry/roundedSlabGeometry';
@@ -73,12 +76,29 @@ const PINE_LAYERS = [
 ];
 
 const PINE_GREENS = ['#1E4A45', '#245A52', '#2B665E', '#1C423F'];
+const PINE_WOBBLE_DURATION = 0.95;
+const SNOW_BURST_POOL = 54;
+const SNOW_BURST_LIFE = 1.35;
+
+interface SnowBurstParticle {
+  active: boolean;
+  age: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  size: number;
+  groundY: number;
+}
 
 function InstancedPines() {
   const canopyRef = useRef<THREE.InstancedMesh>(null);
   const snowRef = useRef<THREE.InstancedMesh>(null);
   const trunkRef = useRef<THREE.InstancedMesh>(null);
   const bulbRef = useRef<THREE.InstancedMesh>(null);
+  const burstRef = useRef<THREE.InstancedMesh>(null);
 
   const canopyGeometry = useMemo(() => new THREE.SphereGeometry(1, 10, 7), []);
   const snowGeometry = useMemo(() => new THREE.SphereGeometry(1, 8, 5), []);
@@ -88,6 +108,7 @@ function InstancedPines() {
     return geometry;
   }, []);
   const bulbGeometry = useMemo(() => new THREE.SphereGeometry(0.045, 6, 5), []);
+  const burstGeometry = useMemo(() => new THREE.IcosahedronGeometry(1, 0), []);
 
   const canopyMaterial = useMemo(
     () =>
@@ -123,6 +144,16 @@ function InstancedPines() {
       new THREE.MeshBasicMaterial({
         color: '#FFFFFF',
         toneMapped: false,
+      }),
+    [],
+  );
+  const burstMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#F4FAFF',
+        emissive: '#C6E7FF',
+        emissiveIntensity: 0.25,
+        roughness: 0.78,
       }),
     [],
   );
@@ -165,12 +196,40 @@ function InstancedPines() {
     });
   }, []);
 
+  const wobbleTimers = useRef<Float32Array>(new Float32Array(PINE_SPOTS.length));
+  const wobbleDirs = useRef<Float32Array>(new Float32Array(PINE_SPOTS.length));
+  const needsRestReset = useRef<Uint8Array>(new Uint8Array(PINE_SPOTS.length));
+  const burstDirtyRef = useRef(false);
+  const nextBurstRef = useRef(0);
+  const burstParticles = useRef<SnowBurstParticle[]>(
+    Array.from({ length: SNOW_BURST_POOL }, () => ({
+      active: false,
+      age: 0,
+      x: 0,
+      y: -100,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      size: 0.04,
+      groundY: 0,
+    })),
+  );
+
+  const scratchMatrix = useMemo(() => new THREE.Matrix4(), []);
+  const scratchQuat = useMemo(() => new THREE.Quaternion(), []);
+  const scratchEuler = useMemo(() => new THREE.Euler(), []);
+  const scratchPos = useMemo(() => new THREE.Vector3(), []);
+  const scratchScale = useMemo(() => new THREE.Vector3(), []);
+  const scratchPivot = useMemo(() => new THREE.Vector3(), []);
+
   useLayoutEffect(() => {
     const canopy = canopyRef.current;
     const snow = snowRef.current;
     const trunk = trunkRef.current;
     const bulbs = bulbRef.current;
-    if (!canopy || !snow || !trunk || !bulbs) {
+    const burst = burstRef.current;
+    if (!canopy || !snow || !trunk || !bulbs || !burst) {
       return;
     }
 
@@ -232,10 +291,20 @@ function InstancedPines() {
       });
     });
 
+    matrix.compose(
+      new THREE.Vector3(0, -100, 0),
+      quaternion.identity(),
+      new THREE.Vector3(0, 0, 0),
+    );
+    for (let index = 0; index < SNOW_BURST_POOL; index += 1) {
+      burst.setMatrixAt(index, matrix);
+    }
+
     canopy.instanceMatrix.needsUpdate = true;
     snow.instanceMatrix.needsUpdate = true;
     trunk.instanceMatrix.needsUpdate = true;
     bulbs.instanceMatrix.needsUpdate = true;
+    burst.instanceMatrix.needsUpdate = true;
     if (canopy.instanceColor) {
       canopy.instanceColor.needsUpdate = true;
     }
@@ -244,6 +313,186 @@ function InstancedPines() {
     }
   }, [layout]);
 
+  const shakePine = useCallback(
+    (treeIndex: number) => {
+      const tree = layout[treeIndex];
+      if (!tree) {
+        return;
+      }
+      useIslandStore.getState().markIntroDone();
+      wobbleTimers.current[treeIndex] = PINE_WOBBLE_DURATION;
+      wobbleDirs.current[treeIndex] = Math.random() * Math.PI * 2;
+      needsRestReset.current[treeIndex] = 1;
+
+      for (let count = 0; count < 18; count += 1) {
+        const slot = burstParticles.current[nextBurstRef.current];
+        nextBurstRef.current = (nextBurstRef.current + 1) % SNOW_BURST_POOL;
+        const angle = Math.random() * Math.PI * 2;
+        const radius = (0.28 + Math.random() * 0.78) * tree.spot.scale;
+        const height = (0.75 + Math.random() * 1.55) * tree.spot.scale;
+        slot.active = true;
+        slot.age = 0;
+        slot.x = tree.spot.x + Math.cos(angle) * radius;
+        slot.y = tree.ground + height;
+        slot.z = tree.spot.z + Math.sin(angle) * radius;
+        slot.vx = Math.cos(angle) * (0.45 + Math.random() * 0.75);
+        slot.vy = 0.55 + Math.random() * 0.75;
+        slot.vz = Math.sin(angle) * (0.45 + Math.random() * 0.75);
+        slot.size = (0.042 + Math.random() * 0.045) * tree.spot.scale;
+        slot.groundY = tree.ground + 0.05;
+      }
+      burstDirtyRef.current = true;
+    },
+    [layout],
+  );
+
+  const handlePineClick =
+    (divisor: number) => (event: ThreeEvent<MouseEvent>) => {
+      if (event.instanceId === undefined) {
+        return;
+      }
+      event.stopPropagation();
+      const treeIndex = Math.floor(event.instanceId / divisor);
+      shakePine(treeIndex);
+    };
+
+  useFrame((_, delta) => {
+    const safeDelta = Math.min(delta, 0.08);
+    const canopy = canopyRef.current;
+    const snow = snowRef.current;
+    const trunk = trunkRef.current;
+    const bulbs = bulbRef.current;
+    const burst = burstRef.current;
+    if (!canopy || !snow || !trunk || !bulbs || !burst) {
+      return;
+    }
+
+    let treesUpdated = false;
+    for (let treeIndex = 0; treeIndex < layout.length; treeIndex += 1) {
+      const remaining = wobbleTimers.current[treeIndex];
+      if (remaining <= 0 && needsRestReset.current[treeIndex] === 0) {
+        continue;
+      }
+
+      treesUpdated = true;
+      const tree = layout[treeIndex];
+      let osc = 0;
+      if (remaining > 0) {
+        const nextRemaining = Math.max(0, remaining - safeDelta);
+        wobbleTimers.current[treeIndex] = nextRemaining;
+        const elapsed = PINE_WOBBLE_DURATION - nextRemaining;
+        osc = Math.sin(elapsed * 26) * Math.exp(-elapsed * 4.8) * 0.16;
+        if (nextRemaining === 0) {
+          osc = 0;
+          needsRestReset.current[treeIndex] = 0;
+        }
+      } else {
+        needsRestReset.current[treeIndex] = 0;
+      }
+
+      const dir = wobbleDirs.current[treeIndex];
+      const tiltX = Math.cos(dir) * osc;
+      const tiltZ = Math.sin(dir) * osc;
+      scratchPivot.set(tree.spot.x, tree.ground, tree.spot.z);
+
+      scratchEuler.set(tiltX * 0.5, tree.spot.yaw, tiltZ * 0.5);
+      scratchQuat.setFromEuler(scratchEuler);
+      scratchScale.set(tree.spot.scale, tree.spot.scale, tree.spot.scale);
+      scratchMatrix.compose(scratchPivot, scratchQuat, scratchScale);
+      trunk.setMatrixAt(treeIndex, scratchMatrix);
+
+      tree.layerPositions.forEach((layer, layerIndex) => {
+        const whip = 0.75 + layerIndex * 0.16;
+        scratchEuler.set(tiltX * whip, tree.spot.yaw, tiltZ * whip);
+        scratchQuat.setFromEuler(scratchEuler);
+        const relY = layer.position.y - tree.ground;
+        const relX = layer.position.x - tree.spot.x;
+        const relZ = layer.position.z - tree.spot.z;
+        scratchPos.set(
+          tree.spot.x + relX + Math.sin(tiltZ * whip) * relY,
+          tree.ground + relY * (1 - Math.abs(osc) * 0.15),
+          tree.spot.z + relZ + Math.sin(tiltX * whip) * relY,
+        );
+        scratchMatrix.compose(scratchPos, scratchQuat, layer.scale);
+        canopy.setMatrixAt(treeIndex * PINE_LAYERS.length + layerIndex, scratchMatrix);
+
+        scratchPos.y += layer.scale.y * 0.55;
+        scratchScale.set(
+          layer.scale.x * 0.92,
+          layer.scale.y * 0.42,
+          layer.scale.z * 0.92,
+        );
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        snow.setMatrixAt(treeIndex * PINE_LAYERS.length + layerIndex, scratchMatrix);
+      });
+
+      tree.bulbs.forEach((position, bulbOffset) => {
+        const relY = position.y - tree.ground;
+        const whip = 0.9 + bulbOffset * 0.25;
+        scratchPos.set(
+          position.x + Math.sin(tiltZ * whip) * relY,
+          tree.ground + relY * (1 - Math.abs(osc) * 0.15),
+          position.z + Math.sin(tiltX * whip) * relY,
+        );
+        scratchQuat.setFromEuler(scratchEuler.set(0, tree.spot.yaw, 0));
+        scratchScale.set(1, 1, 1);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        bulbs.setMatrixAt(treeIndex * 3 + bulbOffset, scratchMatrix);
+      });
+    }
+
+    if (treesUpdated) {
+      trunk.instanceMatrix.needsUpdate = true;
+      canopy.instanceMatrix.needsUpdate = true;
+      snow.instanceMatrix.needsUpdate = true;
+      bulbs.instanceMatrix.needsUpdate = true;
+    }
+
+    if (burstDirtyRef.current) {
+      let anyActive = false;
+      scratchQuat.identity();
+      for (let index = 0; index < SNOW_BURST_POOL; index += 1) {
+        const p = burstParticles.current[index];
+        if (!p.active) {
+          continue;
+        }
+        p.age += safeDelta;
+        if (p.age >= SNOW_BURST_LIFE) {
+          p.active = false;
+          scratchPos.set(0, -100, 0);
+          scratchScale.set(0, 0, 0);
+          scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+          burst.setMatrixAt(index, scratchMatrix);
+          continue;
+        }
+        anyActive = true;
+        p.vy -= 2.35 * safeDelta;
+        p.x += (p.vx + Math.sin(p.age * 7 + index) * 0.15) * safeDelta;
+        p.y = Math.max(p.groundY, p.y + p.vy * safeDelta);
+        p.z += (p.vz + Math.cos(p.age * 6 + index) * 0.15) * safeDelta;
+
+        const lifeRatio = 1 - p.age / SNOW_BURST_LIFE;
+        const size = p.size * Math.min(1, lifeRatio * 2.2);
+        scratchPos.set(p.x, p.y, p.z);
+        scratchScale.set(size, size, size);
+        scratchMatrix.compose(scratchPos, scratchQuat, scratchScale);
+        burst.setMatrixAt(index, scratchMatrix);
+      }
+      burst.instanceMatrix.needsUpdate = true;
+      if (!anyActive) {
+        burstDirtyRef.current = false;
+      }
+    }
+  });
+
+  const handlePointerOver = (event: ThreeEvent<PointerEvent>) => {
+    event.stopPropagation();
+    document.body.style.cursor = 'pointer';
+  };
+  const handlePointerOut = () => {
+    document.body.style.cursor = '';
+  };
+
   return (
     <group>
       <instancedMesh
@@ -251,21 +500,35 @@ function InstancedPines() {
         args={[trunkGeometry, trunkMaterial, PINE_SPOTS.length]}
         castShadow
         receiveShadow
+        onClick={handlePineClick(1)}
+        onPointerOver={handlePointerOver}
+        onPointerOut={handlePointerOut}
       />
       <instancedMesh
         ref={canopyRef}
         args={[canopyGeometry, canopyMaterial, PINE_SPOTS.length * PINE_LAYERS.length]}
         castShadow
         receiveShadow
+        onClick={handlePineClick(PINE_LAYERS.length)}
+        onPointerOver={handlePointerOver}
+        onPointerOut={handlePointerOut}
       />
       <instancedMesh
         ref={snowRef}
         args={[snowGeometry, snowMaterial, PINE_SPOTS.length * PINE_LAYERS.length]}
         castShadow
+        onClick={handlePineClick(PINE_LAYERS.length)}
+        onPointerOver={handlePointerOver}
+        onPointerOut={handlePointerOut}
       />
       <instancedMesh
         ref={bulbRef}
         args={[bulbGeometry, bulbMaterial, PINE_SPOTS.length * 3]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={burstRef}
+        args={[burstGeometry, burstMaterial, SNOW_BURST_POOL]}
         frustumCulled={false}
       />
     </group>
@@ -599,20 +862,20 @@ function ArchBridge() {
   const plankGeometry = useMemo(() => createRoundedSlabGeometry(1.15, 0.5, 0.12, 0.05), []);
   const railGeometry = useMemo(() => {
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-3.82, 2.76, 0.88),
-      new THREE.Vector3(-4.5, 3.04, 1.06),
-      new THREE.Vector3(-5.25, 2.74, 1.28),
+      new THREE.Vector3(-3.82, 2.86, 0.88),
+      new THREE.Vector3(-4.5, 3.24, 1.06),
+      new THREE.Vector3(-5.25, 2.84, 1.28),
     ]);
     return new THREE.TubeGeometry(curve, 22, 0.045, 6, false);
   }, []);
 
   const samples = useMemo(() => {
     const curve = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-3.82, 2.24, 0.88),
-      new THREE.Vector3(-4.2, 2.38, 0.96),
-      new THREE.Vector3(-4.55, 2.46, 1.05),
-      new THREE.Vector3(-4.9, 2.38, 1.16),
-      new THREE.Vector3(-5.25, 2.24, 1.28),
+      new THREE.Vector3(-3.82, 2.34, 0.88),
+      new THREE.Vector3(-4.2, 2.54, 0.96),
+      new THREE.Vector3(-4.55, 2.66, 1.05),
+      new THREE.Vector3(-4.9, 2.54, 1.16),
+      new THREE.Vector3(-5.25, 2.34, 1.28),
     ]);
     const count = 16;
     return Array.from({ length: count }, (_, index) => {
@@ -655,15 +918,8 @@ function Postbox() {
     }
   });
 
-  return (
-    <group
-      position={[
-        PATH_NODES.postbox.position[0] - 0.75,
-        PATH_NODES.postbox.position[1],
-        PATH_NODES.postbox.position[2] + 0.28,
-      ]}
-      rotation={[0, 0.36, 0]}
-    >
+  const proceduralPostbox = (
+    <group>
       <mesh position={[0, 0.55, 0]}>
         <cylinderGeometry args={[0.34, 0.4, 0.9, 18]} />
         <meshStandardMaterial color="#B3202F" roughness={0.42} metalness={0.32} />
@@ -704,6 +960,19 @@ function Postbox() {
       </mesh>
     </group>
   );
+
+  return (
+    <group
+      position={[
+        PATH_NODES.postbox.position[0] - 0.75,
+        PATH_NODES.postbox.position[1],
+        PATH_NODES.postbox.position[2] + 0.28,
+      ]}
+      rotation={[0, 0.36, 0]}
+    >
+      <ModelSlot id="postbox" fallback={proceduralPostbox} />
+    </group>
+  );
 }
 
 function GachaMachine() {
@@ -729,14 +998,8 @@ function GachaMachine() {
     });
   }, []);
 
-  return (
-    <group
-      position={[
-        PATH_NODES.gacha.position[0] + 0.42,
-        PATH_NODES.gacha.position[1],
-        PATH_NODES.gacha.position[2] + 0.24,
-      ]}
-    >
+  const proceduralGacha = (
+    <group>
       <mesh position={[0, 0.1, 0]}>
         <cylinderGeometry args={[0.95, 1.02, 0.2, 28]} />
         <meshStandardMaterial color="#E7F2FC" roughness={0.82} />
@@ -816,6 +1079,18 @@ function GachaMachine() {
       })}
     </group>
   );
+
+  return (
+    <group
+      position={[
+        PATH_NODES.gacha.position[0] + 0.42,
+        PATH_NODES.gacha.position[1],
+        PATH_NODES.gacha.position[2] + 0.24,
+      ]}
+    >
+      <ModelSlot id="gacha" fallback={proceduralGacha} />
+    </group>
+  );
 }
 
 function FloatingLanterns() {
@@ -862,6 +1137,121 @@ function FloatingLanterns() {
           </mesh>
         </group>
       ))}
+    </group>
+  );
+}
+
+function PaperBoat() {
+  const boatRef = useRef<THREE.Group>(null);
+  const rockPulseRef = useRef(0);
+  const elapsedRef = useRef(0);
+
+  const hullGeometry = useMemo(() => {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0.36);
+    shape.lineTo(0.16, 0.04);
+    shape.lineTo(0.11, -0.3);
+    shape.lineTo(-0.11, -0.3);
+    shape.lineTo(-0.16, 0.04);
+    shape.closePath();
+
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.1,
+      bevelEnabled: true,
+      bevelSegments: 2,
+      steps: 1,
+      bevelSize: 0.025,
+      bevelThickness: 0.03,
+    });
+    geometry.rotateX(Math.PI / 2);
+    geometry.translate(0, 0.09, 0);
+    geometry.computeVertexNormals();
+    return geometry;
+  }, []);
+
+  const sailGeometry = useMemo(() => {
+    const shape = new THREE.Shape();
+    shape.moveTo(-0.08, 0);
+    shape.lineTo(0.08, 0);
+    shape.lineTo(0, 0.26);
+    shape.closePath();
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.035,
+      bevelEnabled: true,
+      bevelSegments: 1,
+      steps: 1,
+      bevelSize: 0.008,
+      bevelThickness: 0.008,
+    });
+    geometry.rotateY(Math.PI / 2);
+    geometry.translate(-0.017, 0.08, 0);
+    geometry.computeVertexNormals();
+    return geometry;
+  }, []);
+
+  const paperMaterial = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#FFF6E6',
+        emissive: '#FFD875',
+        emissiveIntensity: 0.36,
+        roughness: 0.56,
+        metalness: 0.04,
+      }),
+    [],
+  );
+
+  const glowOrbColor = useMemo(() => new THREE.Color('#FFE494').multiplyScalar(1.35), []);
+
+  useFrame((state, delta) => {
+    const boat = boatRef.current;
+    if (!boat) {
+      return;
+    }
+    const elapsed = state.clock.elapsedTime;
+    elapsedRef.current = elapsed;
+    const safeDelta = Math.min(delta, 0.08);
+    rockPulseRef.current = Math.max(0, rockPulseRef.current - safeDelta * 1.4);
+    const rockExtra = Math.sin(elapsed * 8) * rockPulseRef.current * 0.16;
+
+    boat.position.y = -0.1 + Math.sin(elapsed * 1.65) * 0.045;
+    boat.rotation.z = Math.sin(elapsed * 1.3 + 0.4) * 0.06 + rockExtra;
+    boat.rotation.x = Math.cos(elapsed * 1.1) * 0.04;
+    boat.rotation.y = -0.45 + Math.sin(elapsed * 0.45) * 0.12;
+  });
+
+  return (
+    <group
+      ref={boatRef}
+      position={[9.2, -0.1, 2.2]}
+      scale={1.15}
+      onClick={(event) => {
+        event.stopPropagation();
+        rockPulseRef.current = 1;
+        useIslandStore.getState().markIntroDone();
+        triggerSeaRipple(9.2, 2.2, elapsedRef.current);
+      }}
+      onPointerOver={(event) => {
+        event.stopPropagation();
+        document.body.style.cursor = 'pointer';
+      }}
+      onPointerOut={() => {
+        document.body.style.cursor = '';
+      }}
+    >
+      <mesh geometry={hullGeometry} material={paperMaterial} castShadow />
+      <mesh geometry={sailGeometry} material={paperMaterial} castShadow />
+      <mesh position={[0, 0.11, 0.16]}>
+        <sphereGeometry args={[0.04, 10, 8]} />
+        <meshBasicMaterial color={glowOrbColor} toneMapped={false} />
+      </mesh>
+      <pointLight
+        position={[0, 0.18, 0.14]}
+        color="#FFD875"
+        intensity={0.95}
+        distance={3.2}
+        decay={2}
+      />
     </group>
   );
 }
@@ -918,6 +1308,7 @@ function LakeDock() {
       ))}
 
       <FloatingLanterns />
+      <PaperBoat />
       <StarBeacon position={[10.35, 0.2, -2.2]} color={LANDMARK_META.lake.accent} offset={1.2} />
     </group>
   );
@@ -1030,8 +1421,76 @@ function TreeLandmark() {
   );
 }
 
-function SmokePuffs() {
+const BURST_PUFF_POOL = 9;
+const BURST_PUFF_LIFE = 2.3;
+
+interface ChimneyBurstPuff {
+  active: boolean;
+  delay: number;
+  age: number;
+  isStar: boolean;
+  driftX: number;
+  driftZ: number;
+  spinSpeed: number;
+}
+
+function createHeartGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, -0.12);
+  shape.bezierCurveTo(0.02, -0.1, 0.15, -0.02, 0.15, 0.07);
+  shape.bezierCurveTo(0.15, 0.14, 0.06, 0.16, 0, 0.09);
+  shape.bezierCurveTo(-0.06, 0.16, -0.15, 0.14, -0.15, 0.07);
+  shape.bezierCurveTo(-0.15, -0.02, -0.02, -0.1, 0, -0.12);
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.045,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.014,
+    bevelThickness: 0.014,
+  });
+  geometry.center();
+  return geometry;
+}
+
+function createStarGeometry(): THREE.BufferGeometry {
+  const shape = new THREE.Shape();
+  const points = 5;
+  const outer = 0.15;
+  const inner = 0.068;
+  for (let index = 0; index < points * 2; index += 1) {
+    const angle = (index / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+    const radius = index % 2 === 0 ? outer : inner;
+    const x = Math.cos(angle) * radius;
+    const y = Math.sin(angle) * radius;
+    if (index === 0) {
+      shape.moveTo(x, y);
+    } else {
+      shape.lineTo(x, y);
+    }
+  }
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.04,
+    bevelEnabled: true,
+    bevelSegments: 1,
+    steps: 1,
+    bevelSize: 0.012,
+    bevelThickness: 0.012,
+  });
+  geometry.center();
+  return geometry;
+}
+
+function SmokePuffs({ burstSignal }: { burstSignal: number }) {
   const groupRef = useRef<THREE.Group>(null);
+  const burstGroupRef = useRef<THREE.Group>(null);
+  const lastBurstSignalRef = useRef(burstSignal);
+  const nextBurstSlotRef = useRef(0);
+
+  const heartGeometry = useMemo(createHeartGeometry, []);
+  const starGeometry = useMemo(createStarGeometry, []);
+
   const materials = useMemo(
     () =>
       Array.from({ length: 4 }, () =>
@@ -1045,34 +1504,129 @@ function SmokePuffs() {
     [],
   );
 
-  useFrame((state) => {
-    const group = groupRef.current;
-    if (!group) {
-      return;
-    }
+  const burstMaterials = useMemo(
+    () =>
+      Array.from({ length: BURST_PUFF_POOL }, (_, index) =>
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(index % 2 === 0 ? '#FF8EC7' : '#FFD875').multiplyScalar(1.3),
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      ),
+    [],
+  );
+
+  const burstPool = useRef<ChimneyBurstPuff[]>(
+    Array.from({ length: BURST_PUFF_POOL }, (_, index) => ({
+      active: false,
+      delay: 0,
+      age: 0,
+      isStar: index % 2 === 1,
+      driftX: 0,
+      driftZ: 0,
+      spinSpeed: 1.4,
+    })),
+  );
+
+  useFrame((state, delta) => {
     const elapsed = state.clock.elapsedTime;
-    group.children.forEach((child, index) => {
-      const progress = (elapsed * 0.18 + index * 0.25) % 1;
-      child.position.y = 1.95 + progress * 1.25;
-      child.position.x = 0.55 + Math.sin(progress * 5 + index) * 0.16;
-      child.scale.setScalar(0.14 + progress * 0.3);
-      const material = materials[index];
-      material.opacity = (1 - progress) * 0.22;
-    });
+    const safeDelta = Math.min(delta, 0.08);
+
+    const group = groupRef.current;
+    if (group) {
+      group.children.forEach((child, index) => {
+        const progress = (elapsed * 0.18 + index * 0.25) % 1;
+        child.position.y = 1.95 + progress * 1.25;
+        child.position.x = 0.55 + Math.sin(progress * 5 + index) * 0.16;
+        child.position.z = -0.34;
+        child.scale.setScalar(0.14 + progress * 0.3);
+        const material = materials[index];
+        material.opacity = (1 - progress) * 0.22;
+      });
+    }
+
+    if (burstSignal !== lastBurstSignalRef.current) {
+      lastBurstSignalRef.current = burstSignal;
+      for (let item = 0; item < 3; item += 1) {
+        const slot = burstPool.current[nextBurstSlotRef.current];
+        nextBurstSlotRef.current = (nextBurstSlotRef.current + 1) % BURST_PUFF_POOL;
+        slot.active = true;
+        slot.delay = item * 0.16;
+        slot.age = 0;
+        slot.driftX = (Math.random() - 0.5) * 0.34;
+        slot.driftZ = (Math.random() - 0.5) * 0.34;
+        slot.spinSpeed = (item % 2 === 0 ? 1 : -1) * (1.2 + Math.random() * 0.7);
+      }
+    }
+
+    const burstGroup = burstGroupRef.current;
+    if (burstGroup) {
+      burstGroup.children.forEach((child, index) => {
+        const puff = burstPool.current[index];
+        const material = burstMaterials[index];
+        if (!puff || !material) {
+          return;
+        }
+        if (!puff.active) {
+          child.visible = false;
+          return;
+        }
+        if (puff.delay > 0) {
+          puff.delay -= safeDelta;
+          child.visible = false;
+          return;
+        }
+        puff.age += safeDelta;
+        if (puff.age >= BURST_PUFF_LIFE) {
+          puff.active = false;
+          child.visible = false;
+          material.opacity = 0;
+          return;
+        }
+        const t = puff.age / BURST_PUFF_LIFE;
+        child.visible = true;
+        child.position.set(
+          0.55 + puff.driftX * t + Math.sin(t * 7 + index) * 0.12,
+          1.96 + t * 2.15,
+          -0.34 + puff.driftZ * t + Math.cos(t * 6 + index) * 0.1,
+        );
+        child.rotation.y = elapsed * puff.spinSpeed;
+        child.rotation.z = Math.sin(t * 4 + index) * 0.22;
+        const scaleCurve = Math.sin(Math.min(1, t * 4) * (Math.PI / 2)) * (0.85 + t * 0.55);
+        child.scale.setScalar(scaleCurve);
+        material.opacity = Math.sin(Math.min(1, t * 4) * (Math.PI / 2)) * (1 - t) * 0.92;
+      });
+    }
   });
 
   return (
-    <group ref={groupRef}>
-      {materials.map((material, index) => (
-        <mesh key={`smoke-${index}`} material={material}>
-          <sphereGeometry args={[1, 10, 8]} />
-        </mesh>
-      ))}
-    </group>
+    <>
+      <group ref={groupRef}>
+        {materials.map((material, index) => (
+          <mesh key={`smoke-${index}`} material={material}>
+            <sphereGeometry args={[1, 10, 8]} />
+          </mesh>
+        ))}
+      </group>
+      <group ref={burstGroupRef}>
+        {burstMaterials.map((material, index) => (
+          <mesh
+            key={`chimney-burst-${index}`}
+            geometry={index % 2 === 0 ? heartGeometry : starGeometry}
+            material={material}
+            visible={false}
+          />
+        ))}
+      </group>
+    </>
   );
 }
 
 function CabinLandmark() {
+  const [chimneyBurst, setChimneyBurst] = useState(0);
+
   const bodyGeometry = useMemo(() => {
     const shape = new THREE.Shape();
     shape.moveTo(-1.05, 0);
@@ -1120,15 +1674,14 @@ function CabinLandmark() {
     return positions;
   }, []);
 
-  return (
-    <group
-      position={[
-        PATH_NODES.cabin.position[0] - 1.0,
-        PATH_NODES.cabin.position[1] - 0.2,
-        PATH_NODES.cabin.position[2] - 0.8,
-      ]}
-      rotation={[0, 0.5, 0]}
-    >
+  const triggerChimneySmoke = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    useIslandStore.getState().markIntroDone();
+    setChimneyBurst((prev) => prev + 1);
+  };
+
+  const proceduralCabin = (
+    <group>
       <mesh geometry={bodyGeometry} material={woodMaterial} />
       <mesh position={[0, 0.06, 0]} scale={[1.25, 0.2, 1.25]} material={snowMaterial}>
         <sphereGeometry args={[1.1, 18, 10]} />
@@ -1176,7 +1729,6 @@ function CabinLandmark() {
         <cylinderGeometry args={[0.16, 0.14, 0.08, 10]} />
         <meshStandardMaterial color="#F1F5FA" roughness={0.85} />
       </mesh>
-      <SmokePuffs />
 
       {bulbs.map((bulb, index) => (
         <mesh key={`bulb-${index}`} position={[bulb[0], bulb[1], bulb[2]]}>
@@ -1187,6 +1739,36 @@ function CabinLandmark() {
           />
         </mesh>
       ))}
+    </group>
+  );
+
+  return (
+    <group
+      position={[
+        PATH_NODES.cabin.position[0] - 1.0,
+        PATH_NODES.cabin.position[1] - 0.2,
+        PATH_NODES.cabin.position[2] - 0.8,
+      ]}
+      rotation={[0, 0.5, 0]}
+    >
+      <ModelSlot id="cabin" fallback={proceduralCabin} />
+
+      {/* 烟囱专属点击热区与爱心/星星烟圈，兼容程序化木屋与外部 .glb */}
+      <mesh
+        position={[0.55, 1.62, -0.34]}
+        onClick={triggerChimneySmoke}
+        onPointerOver={(event) => {
+          event.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = '';
+        }}
+      >
+        <cylinderGeometry args={[0.26, 0.28, 0.75, 10]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+      </mesh>
+      <SmokePuffs burstSignal={chimneyBurst} />
     </group>
   );
 }
@@ -1231,20 +1813,9 @@ function PetCorner() {
     }
   });
 
-  return (
-    <group
-      position={[
-        PATH_NODES.pet.position[0] - 0.8,
-        PATH_NODES.pet.position[1] - 0.2,
-        PATH_NODES.pet.position[2] - 0.6,
-      ]}
-    >
-      <mesh position={[0, 0.04, 0]} scale={[1.15, 0.18, 0.95]}>
-        <sphereGeometry args={[1, 18, 10]} />
-        <meshStandardMaterial color="#EAF3FC" roughness={0.9} />
-      </mesh>
-
-      <group position={[0, 0.17, 0]}>
+  const proceduralPet = (
+    <group>
+      <group>
         <mesh position={[0, 0.3, 0]} scale={[1, 0.92, 1.1]} material={catMaterial}>
           <sphereGeometry args={[0.3, 16, 12]} />
         </mesh>
@@ -1273,7 +1844,7 @@ function PetCorner() {
         </mesh>
       </group>
 
-      <group position={[0.72, 0.2, 0.35]}>
+      <group position={[0.72, 0.03, 0.35]}>
         <mesh position={[0, 0.22, 0]}>
           <cylinderGeometry args={[0.18, 0.14, 0.42, 16]} />
           <meshPhysicalMaterial
@@ -1310,6 +1881,23 @@ function PetCorner() {
           ))}
         </group>
       </group>
+    </group>
+  );
+
+  return (
+    <group
+      position={[
+        PATH_NODES.pet.position[0] - 0.8,
+        PATH_NODES.pet.position[1] - 0.2,
+        PATH_NODES.pet.position[2] - 0.6,
+      ]}
+    >
+      <mesh position={[0, 0.04, 0]} scale={[1.15, 0.18, 0.95]}>
+        <sphereGeometry args={[1, 18, 10]} />
+        <meshStandardMaterial color="#EAF3FC" roughness={0.9} />
+      </mesh>
+
+      <ModelSlot id="pet" position={[0, 0.17, 0]} fallback={proceduralPet} />
 
       <group ref={planetRef} position={[-0.95, 1.55, -0.2]}>
         <mesh>

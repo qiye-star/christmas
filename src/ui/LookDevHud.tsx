@@ -7,10 +7,21 @@
 
 import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Compass, Footprints, Link2, Sparkles, Star, Unlink, X } from 'lucide-react';
+import {
+  Compass,
+  Footprints,
+  Gift,
+  Link2,
+  MessageCircleHeart,
+  Sparkles,
+  Star,
+  Unlink,
+  X,
+} from 'lucide-react';
+import { giftConfig } from '../config/giftConfig';
 import { LANDMARK_META, LANDMARK_ORDER } from '../config/landmarkMeta';
 import { useIslandStore } from '../state/useIslandStore';
-import type { CameraLayerPreset } from '../state/useIslandStore';
+import type { CameraLayerPreset, WeatherMode } from '../state/useIslandStore';
 
 const CAMERA_LAYER_OPTIONS: ReadonlyArray<{
   id: CameraLayerPreset;
@@ -28,10 +39,39 @@ const CAMERA_LAYER_LABEL: Record<CameraLayerPreset, string> = {
   underside: '晶洞底座',
 };
 
+const WEATHER_BADGE_META: Record<
+  WeatherMode,
+  { emoji: string; label: string; className: string }
+> = {
+  normal: {
+    emoji: '✨',
+    label: '星空',
+    className: 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]',
+  },
+  aurora_burst: {
+    emoji: '🌌',
+    label: '极光爆发',
+    className:
+      'border-[#4FFFB0]/45 bg-[#4FFFB0]/15 text-[#BDFFE5] shadow-[0_0_16px_rgba(79,255,176,0.24)]',
+  },
+  meteor_shower: {
+    emoji: '🌠',
+    label: '流星雨',
+    className:
+      'border-[#FF8EC7]/45 bg-[#FF8EC7]/16 text-[#FFD9EC] shadow-[0_0_16px_rgba(255,142,199,0.26)]',
+  },
+};
+
 export default function LookDevHud() {
   const visitedLandmarks = useIslandStore((state) => state.visitedLandmarks);
+  const hiddenBottleFound = useIslandStore((state) => state.hiddenBottleFound);
+  const hiddenBottleModalOpen = useIslandStore((state) => state.hiddenBottleModalOpen);
+  const discoverHiddenBottle = useIslandStore((state) => state.discoverHiddenBottle);
+  const closeHiddenBottleModal = useIslandStore((state) => state.closeHiddenBottleModal);
   const atmosphereMode = useIslandStore((state) => state.atmosphereMode);
   const setAtmosphereMode = useIslandStore((state) => state.setAtmosphereMode);
+  const weatherMode = useIslandStore((state) => state.weatherMode);
+  const cycleWeatherMode = useIslandStore((state) => state.cycleWeatherMode);
   const cameraLayer = useIslandStore((state) => state.cameraLayer);
   const setCameraLayer = useIslandStore((state) => state.setCameraLayer);
   const bridgeRotated = useIslandStore((state) => state.bridgeRotated);
@@ -43,12 +83,15 @@ export default function LookDevHud() {
   const focusedLandmark = useIslandStore((state) => state.focusedLandmark);
   const navigationNotice = useIslandStore((state) => state.navigationNotice);
   const dismissNavigationNotice = useIslandStore((state) => state.dismissNavigationNotice);
+  const travelerQuip = useIslandStore((state) => state.travelerQuip);
+  const clearTravelerQuip = useIslandStore((state) => state.clearTravelerQuip);
   const activeModal = useIslandStore((state) => state.activeModal);
   const closeLandmarkModal = useIslandStore((state) => state.closeLandmarkModal);
 
   const activeMeta = activeModal ? LANDMARK_META[activeModal] : null;
   const targetMeta = targetNodeId ? LANDMARK_META[targetNodeId] : null;
   const visitedCount = visitedLandmarks.length;
+  const weatherMeta = WEATHER_BADGE_META[weatherMode];
 
   useEffect(() => {
     if (!navigationNotice) {
@@ -61,6 +104,18 @@ export default function LookDevHud() {
       window.clearTimeout(timer);
     };
   }, [navigationNotice, dismissNavigationNotice]);
+
+  useEffect(() => {
+    if (!travelerQuip) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      clearTravelerQuip();
+    }, 4500);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [travelerQuip, clearTravelerQuip]);
 
   return (
     <>
@@ -98,6 +153,17 @@ export default function LookDevHud() {
                     />
                   ))}
                 </span>
+                {hiddenBottleFound ? (
+                  <button
+                    type="button"
+                    onClick={discoverHiddenBottle}
+                    title="已解锁海底漂流瓶彩蛋，点击查看"
+                    aria-label="查看海底漂流瓶彩蛋"
+                    className="inline-flex items-center gap-0.5 rounded-full border border-amber-200/35 bg-amber-200/12 px-1.5 py-0.5 text-[0.62rem] text-amber-100 shadow-[0_0_12px_rgba(255,216,117,0.3)] transition hover:bg-amber-200/20"
+                  >
+                    <span aria-hidden="true">🍾</span>
+                  </button>
+                ) : null}
                 {isWalking ? (
                   <span className="flex items-center gap-1 text-auroraPrimary">
                     <Footprints className="h-3 w-3 animate-pulse" />
@@ -135,6 +201,16 @@ export default function LookDevHud() {
 
               <button
                 type="button"
+                onClick={cycleWeatherMode}
+                title="点击切换全岛天象特效"
+                className={`flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[0.64rem] transition ${weatherMeta.className}`}
+              >
+                <span aria-hidden="true">{weatherMeta.emoji}</span>
+                {weatherMeta.label}
+              </button>
+
+              <button
+                type="button"
                 onClick={toggleBridgeRotated}
                 aria-pressed={bridgeRotated}
                 className={`flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[0.64rem] transition ${
@@ -147,14 +223,16 @@ export default function LookDevHud() {
                 星桥·{bridgeRotated ? '通' : '断'}
               </button>
 
-              <button
-                type="button"
-                onClick={returnToOverview}
-                className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[0.64rem] text-slate-300 transition hover:bg-white/[0.08]"
-              >
-                <Compass className="h-3 w-3" />
-                回到全景
-              </button>
+              {focusedLandmark !== null || cameraLayer !== 'overview' ? (
+                <button
+                  type="button"
+                  onClick={returnToOverview}
+                  className="flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[0.64rem] text-slate-300 transition hover:bg-white/[0.08]"
+                >
+                  <Compass className="h-3 w-3" />
+                  回到全景
+                </button>
+              ) : null}
             </div>
           </div>
 
@@ -189,6 +267,39 @@ export default function LookDevHud() {
         className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2 px-3"
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.6rem)' }}
       >
+        <AnimatePresence>
+          {travelerQuip ? (
+            <motion.div
+              key={travelerQuip}
+              initial={{ opacity: 0, y: 12, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.94 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 26 }}
+              className="pointer-events-auto relative max-w-sm rounded-2xl border border-[#9EFFEB]/35 bg-[#0D1A34]/82 px-3.5 py-2.5 text-[0.72rem] leading-5 text-[#ECFAFF] shadow-[0_14px_38px_rgba(0,0,0,0.46),0_0_24px_rgba(158,255,235,0.16)] backdrop-blur-2xl"
+            >
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-200/15 text-amber-200">
+                  <MessageCircleHeart className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[0.58rem] uppercase tracking-[0.14em] text-[#9EFFEB]/80">
+                    提灯旅人悄悄话
+                  </p>
+                  <p className="mt-0.5 text-[0.73rem] text-white/95">{travelerQuip}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearTravelerQuip}
+                  aria-label="关闭吐槽气泡"
+                  className="rounded-full p-0.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
         <AnimatePresence>
           {navigationNotice ? (
             <motion.div
@@ -329,6 +440,80 @@ export default function LookDevHud() {
           </div>
         </nav>
       </div>
+
+      <AnimatePresence>
+        {hiddenBottleModalOpen ? (
+          <motion.div
+            key="hidden-bottle-backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-30 flex items-center justify-center bg-black/50 px-4 backdrop-blur-sm"
+            onClick={closeHiddenBottleModal}
+          >
+            <motion.div
+              key="hidden-bottle-card"
+              initial={{ opacity: 0, y: 18, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 14, scale: 0.95 }}
+              transition={{ type: 'spring', stiffness: 320, damping: 26 }}
+              onClick={(event) => event.stopPropagation()}
+              className="relative w-full max-w-md rounded-[1.75rem] border border-amber-200/40 bg-[#0A1328]/92 p-5 text-slate-100 shadow-[0_24px_65px_rgba(0,0,0,0.6),0_0_40px_rgba(255,216,117,0.2)] backdrop-blur-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-amber-200/30 bg-amber-200/15 text-2xl">
+                    🍾
+                  </span>
+                  <div>
+                    <p className="text-[0.62rem] uppercase tracking-[0.2em] text-amber-200/85">
+                      中层海底彩蛋 · 已解锁
+                    </p>
+                    <h2 className="mt-0.5 text-base font-semibold text-white">
+                      {giftConfig.hiddenBottle.title}
+                    </h2>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeHiddenBottleModal}
+                  aria-label="关闭漂流瓶弹窗"
+                  className="rounded-full p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <p className="mt-4 rounded-2xl border border-white/10 bg-white/[0.04] px-3.5 py-3 text-[0.78rem] leading-6 text-slate-200">
+                {giftConfig.hiddenBottle.message}
+              </p>
+
+              <div className="mt-4 rounded-2xl border border-dashed border-amber-200/50 bg-gradient-to-br from-amber-300/15 via-[#FF8EC7]/10 to-[#4FFFB0]/10 p-3.5">
+                <div className="flex items-center gap-2 text-[0.66rem] uppercase tracking-[0.16em] text-amber-200">
+                  <Gift className="h-3.5 w-3.5" />
+                  隐藏加码兑换券
+                </div>
+                <p className="mt-1.5 text-sm font-medium text-amber-50">
+                  🧋 {giftConfig.hiddenBottle.bonusCouponTitle}
+                </p>
+                <p className="mt-1 text-[0.65rem] text-slate-300/85">
+                  已永久记入小岛纪念进度，随时可点击顶部 🍾 再次查看。
+                </p>
+              </div>
+
+              <div className="mt-4 flex justify-end">
+                <button
+                  type="button"
+                  onClick={closeHiddenBottleModal}
+                  className="rounded-full border border-amber-200/40 bg-amber-200/18 px-4 py-1.5 text-xs font-medium text-amber-100 transition hover:bg-amber-200/28"
+                >
+                  收下这瓶星光
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
     </>
   );
 }
