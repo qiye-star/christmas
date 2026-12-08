@@ -19,22 +19,30 @@ import type { ElementRef } from 'react';
 import * as THREE from 'three';
 import { playStarSparkleChime } from '../audio/treeChime';
 import TreeBackdropWorld from './TreeBackdropWorld';
+import {
+  createCinemaAnamorphicTexture,
+  createCinemaBokehTexture,
+  createCrystalGlitterMap,
+  createHdSnowAtlasTexture,
+  createLuxuryStarHaloTexture,
+  createPinpointStarTexture,
+} from './treeTextures';
 import { LIGHT_MODE_ORDER, TREE_THEMES, useTreeTheaterStore } from './treeTheaterStore';
 
 /* ------------------------------------------------------------------ */
-/* 时间轴与几何常量                                                     */
+/* 时间轴与巍峨巨树比例常量（总高 8.1 单位，14 圈宏大螺旋拉出极致体量感）   */
 /* ------------------------------------------------------------------ */
 
-const PHASE0_IGNITE_END = 0.6; // 0.0–0.6s：冰湖破冰点火
-const PHASE1_END = 3.6; // 0.6–3.6s：单根星尘光刃 12 圈螺旋冲顶 + 宏观拉远运镜
-const PHASE2_END = 4.8; // 3.6–4.8s：20 切面钻石星 + 宽银幕水平耀斑引爆
-const PHASE3_END = 8.2; // 4.8–8.2s：26,000 粒子 + 珍珠链 + 挂件 + 星光小火车瀑布成型
+const PHASE0_IGNITE_END = 0.6; // 0.0–0.6s：极低仰角破空点火
+const PHASE1_END = 3.6; // 0.6–3.6s：单根星尘光刃 14 圈直刺苍穹 + 蚂蚁仰视→航拍宏大拉远
+const PHASE2_END = 4.8; // 3.6–4.8s：20 切面钻石星 + 1024px 宽银幕水平耀斑引爆
+const PHASE3_END = 8.2; // 4.8–8.2s：26,000 粒子 + 珍珠链 + 高定挂件 + 蝴蝶结礼盒 + 星光小火车成型
 
-const TREE_BASE_Y = -3.25;
-const TREE_TOP_Y = 3.95;
-const TREE_HEIGHT = TREE_TOP_Y - TREE_BASE_Y;
-const STAR_APEX_Y = 4.35;
-const TREE_BASE_RADIUS = 3.0;
+const TREE_BASE_Y = -3.65;
+const TREE_TOP_Y = 4.45;
+const TREE_HEIGHT = TREE_TOP_Y - TREE_BASE_Y; // 8.10 宏伟高度
+const STAR_APEX_Y = 4.92;
+const TREE_BASE_RADIUS = 3.25;
 
 const FOLIAGE_COUNT = 16000;
 const RIBBON_COUNT = 5400;
@@ -45,7 +53,7 @@ const TOTAL_PARTICLES = FOLIAGE_COUNT + RIBBON_COUNT + DIAMOND_COUNT + GROUND_CO
 const TEARDROP_COUNT = 140;
 const MINISTAR_COUNT = 90;
 const BAUBLE_COUNT = 110;
-const COMET_SPARK_COUNT = 1000;
+const COMET_SPARK_COUNT = 1200;
 const APEX_BURST_COUNT = 220;
 const BG_STAR_COUNT = 950;
 const SNOW_COUNT = 110;
@@ -161,83 +169,6 @@ function createTeardropGeometry(): THREE.BufferGeometry {
   const geo = new THREE.LatheGeometry(pts, 8);
   geo.computeVertexNormals();
   return geo;
-}
-
-function createSoftStarHaloTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const half = size / 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const rad = ctx.createRadialGradient(half, half, 0, half, half, half);
-    rad.addColorStop(0, 'rgba(255, 250, 232, 0.92)');
-    rad.addColorStop(0.16, 'rgba(255, 224, 152, 0.45)');
-    rad.addColorStop(0.45, 'rgba(255, 168, 214, 0.14)');
-    rad.addColorStop(1, 'rgba(255, 168, 214, 0)');
-    ctx.fillStyle = rad;
-    ctx.fillRect(0, 0, size, size);
-
-    ctx.save();
-    ctx.translate(half, half);
-    for (let i = 0; i < 3; i += 1) {
-      const g = ctx.createLinearGradient(-half * 0.9, 0, half * 0.9, 0);
-      g.addColorStop(0, 'rgba(255,244,210,0)');
-      g.addColorStop(0.42, 'rgba(255,244,210,0.28)');
-      g.addColorStop(0.5, 'rgba(255,255,255,0.68)');
-      g.addColorStop(0.58, 'rgba(255,244,210,0.28)');
-      g.addColorStop(1, 'rgba(255,244,210,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, half * 0.9, 2.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.rotate(Math.PI / 3);
-    }
-    ctx.restore();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/** 电影级变形宽银幕水平镜头耀斑纹理（Anamorphic Horizontal Lens Flare）。 */
-function createAnamorphicFlareTexture(): THREE.CanvasTexture {
-  const w = 512;
-  const h = 64;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const cx = w / 2;
-    const cy = h / 2;
-    // 外层粉金宽横带
-    const outer = ctx.createLinearGradient(0, cy, w, cy);
-    outer.addColorStop(0, 'rgba(255,150,210,0)');
-    outer.addColorStop(0.25, 'rgba(255,175,220,0.28)');
-    outer.addColorStop(0.46, 'rgba(255,235,175,0.75)');
-    outer.addColorStop(0.5, 'rgba(255,255,255,1.0)');
-    outer.addColorStop(0.54, 'rgba(255,235,175,0.75)');
-    outer.addColorStop(0.75, 'rgba(255,175,220,0.28)');
-    outer.addColorStop(1, 'rgba(255,150,210,0)');
-
-    const vMask = ctx.createLinearGradient(cx, 0, cx, h);
-    vMask.addColorStop(0, 'rgba(255,255,255,0)');
-    vMask.addColorStop(0.38, 'rgba(255,255,255,0.55)');
-    vMask.addColorStop(0.5, 'rgba(255,255,255,1)');
-    vMask.addColorStop(0.62, 'rgba(255,255,255,0.55)');
-    vMask.addColorStop(1, 'rgba(255,255,255,0)');
-
-    ctx.fillStyle = outer;
-    ctx.fillRect(0, 0, w, h);
-    ctx.globalCompositeOperation = 'destination-in';
-    ctx.fillStyle = vMask;
-    ctx.fillRect(0, 0, w, h);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
 }
 
 /* ------------------------------------------------------------------ */
@@ -591,22 +522,21 @@ function SingleSpiralRibbon({
     sparkGeo,
     sparkData,
   } = useMemo(() => {
-    // 唯一一根极度优雅舒展的 12 圈圆锥螺旋光带
-    const turns = 12.0;
-    const steps = 420;
+    // 14 圈宏大舒展圆锥螺旋光刃：底部宽达 3.68 半径直接掠过镜头边缘，一路直冲 8.6 单位高空！
+    const turns = 14.0;
+    const steps = 480;
     const pts: THREE.Vector3[] = [];
     for (let i = 0; i <= steps; i += 1) {
       const u = i / steps;
-      const angle = Math.pow(u, 0.95) * turns * Math.PI * 2;
-      const r = THREE.MathUtils.lerp(TREE_BASE_RADIUS * 1.15, 0.02, Math.pow(u, 0.87));
+      const angle = Math.pow(u, 0.94) * turns * Math.PI * 2;
+      const r = THREE.MathUtils.lerp(TREE_BASE_RADIUS * 1.16, 0.02, Math.pow(u, 0.86));
       const y = TREE_BASE_Y + u * (STAR_APEX_Y - TREE_BASE_Y);
       pts.push(new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r));
     }
 
     const spline = new THREE.CatmullRomCurve3(pts);
-    // 同轴单线：炽热细光核 + 柔和宽光鞘（呈现极致高贵的单根丝绸光刃质感）
-    const cTube = new THREE.TubeGeometry(spline, 480, 0.032, 7, false);
-    const sTube = new THREE.TubeGeometry(spline, 420, 0.085, 7, false);
+    const cTube = new THREE.TubeGeometry(spline, 520, 0.036, 7, false);
+    const sTube = new THREE.TubeGeometry(spline, 460, 0.095, 7, false);
 
     const rand = createSeededRandom(778899);
     const sparkPos = new Float32Array(COMET_SPARK_COUNT * 3);
@@ -614,9 +544,9 @@ function SingleSpiralRibbon({
     for (let i = 0; i < COMET_SPARK_COUNT; i += 1) {
       const u = rand();
       const p = spline.getPoint(u);
-      p.x += (rand() - 0.5) * 0.34;
-      p.y += (rand() - 0.5) * 0.26;
-      p.z += (rand() - 0.5) * 0.34;
+      p.x += (rand() - 0.5) * 0.36;
+      p.y += (rand() - 0.5) * 0.28;
+      p.z += (rand() - 0.5) * 0.36;
       sparkPos[i * 3] = p.x;
       sparkPos[i * 3 + 1] = p.y;
       sparkPos[i * 3 + 2] = p.z;
@@ -624,9 +554,9 @@ function SingleSpiralRibbon({
         u,
         base: p,
         drift: new THREE.Vector3(
-          (rand() - 0.5) * 0.72,
-          0.22 + rand() * 0.6,
-          (rand() - 0.5) * 0.72,
+          (rand() - 0.5) * 0.78,
+          0.24 + rand() * 0.65,
+          (rand() - 0.5) * 0.78,
         ),
       });
     }
@@ -644,18 +574,20 @@ function SingleSpiralRibbon({
     };
   }, []);
 
+  const pinpointTex = useMemo(createPinpointStarTexture, []);
   const sparkMat = useMemo(
     () =>
       new THREE.PointsMaterial({
+        map: pinpointTex,
         color: '#FFE6B0',
-        size: 0.125,
+        size: 0.24,
         transparent: true,
-        opacity: 0.94,
+        opacity: 0.96,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
       }),
-    [],
+    [pinpointTex],
   );
 
   useEffect(() => {
@@ -664,8 +596,9 @@ function SingleSpiralRibbon({
       sheathTubeGeo.dispose();
       sparkGeo.dispose();
       sparkMat.dispose();
+      pinpointTex.dispose();
     };
-  }, [coreTubeGeo, sheathTubeGeo, sparkGeo, sparkMat]);
+  }, [coreTubeGeo, sheathTubeGeo, sparkGeo, sparkMat, pinpointTex]);
 
   const headPoint = useMemo(() => new THREE.Vector3(), []);
 
@@ -840,24 +773,29 @@ function ApexStarBurst({
   const flareAgeRef = useRef(-1);
   const spinBoostRef = useRef(0);
 
-  const starGeo = useMemo(() => createFaceted3DStarGeometry(0.62, 0.245, 0.21), []);
-  const filigreeGeo = useMemo(() => createStarFiligreeFrameGeometry(0.77, 0.305), []);
-  const haloTexture = useMemo(createSoftStarHaloTexture, []);
-  const anamorphicTexture = useMemo(createAnamorphicFlareTexture, []);
+  const starGeo = useMemo(() => createFaceted3DStarGeometry(0.68, 0.27, 0.23), []);
+  const filigreeGeo = useMemo(() => createStarFiligreeFrameGeometry(0.84, 0.33), []);
+  const haloTexture = useMemo(createLuxuryStarHaloTexture, []);
+  const anamorphicTexture = useMemo(createCinemaAnamorphicTexture, []);
+  const glitterMap = useMemo(createCrystalGlitterMap, []);
+  const pinpointTex = useMemo(createPinpointStarTexture, []);
 
   const starMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
         color: '#FFE7A3',
         emissive: '#FFBE55',
-        emissiveIntensity: 0.72,
-        metalness: 0.88,
-        roughness: 0.1,
+        emissiveIntensity: 0.76,
+        metalness: 0.9,
+        roughness: 0.16,
+        roughnessMap: glitterMap,
+        bumpMap: glitterMap,
+        bumpScale: 0.014,
         clearcoat: 1,
         clearcoatRoughness: 0.04,
         flatShading: true,
       }),
-    [],
+    [glitterMap],
   );
 
   const filigreeMat = useMemo(
@@ -979,6 +917,8 @@ function ApexStarBurst({
       filigreeGeo.dispose();
       haloTexture.dispose();
       anamorphicTexture.dispose();
+      glitterMap.dispose();
+      pinpointTex.dispose();
       starMat.dispose();
       filigreeMat.dispose();
       anamorphicMat.dispose();
@@ -993,6 +933,8 @@ function ApexStarBurst({
     filigreeGeo,
     haloTexture,
     anamorphicTexture,
+    glitterMap,
+    pinpointTex,
     starMat,
     filigreeMat,
     anamorphicMat,
@@ -1150,10 +1092,11 @@ function ApexStarBurst({
         <mesh ref={filigreeRef} geometry={filigreeGeo} material={filigreeMat} />
         <points ref={microDiamondsRef} geometry={microDiamondGeo}>
           <pointsMaterial
+            map={pinpointTex}
             color="#FFF5DC"
-            size={0.075}
+            size={0.18}
             transparent
-            opacity={0.9}
+            opacity={0.94}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
             toneMapped={false}
@@ -1367,8 +1310,9 @@ function HauteOrnaments({
   const baubleRef = useRef<THREE.InstancedMesh>(null);
 
   const dropGeo = useMemo(createTeardropGeometry, []);
-  const miniStarGeo = useMemo(() => createFaceted3DStarGeometry(0.11, 0.045, 0.042), []);
-  const baubleGeo = useMemo(() => new THREE.IcosahedronGeometry(0.068, 2), []);
+  const miniStarGeo = useMemo(() => createFaceted3DStarGeometry(0.115, 0.046, 0.044), []);
+  const baubleGeo = useMemo(() => new THREE.IcosahedronGeometry(0.072, 2), []);
+  const glitterMap = useMemo(createCrystalGlitterMap, []);
 
   const dropMat = useMemo(
     () =>
@@ -1376,36 +1320,43 @@ function HauteOrnaments({
         color: '#FFFFFF',
         emissive: '#FF9AD0',
         emissiveIntensity: 0.34,
-        metalness: 0.78,
-        roughness: 0.1,
+        metalness: 0.82,
+        roughness: 0.14,
+        roughnessMap: glitterMap,
+        bumpMap: glitterMap,
+        bumpScale: 0.012,
         clearcoat: 1,
         flatShading: true,
       }),
-    [],
+    [glitterMap],
   );
   const miniStarMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
         color: '#FFF0C2',
         emissive: '#FFD678',
-        emissiveIntensity: 0.58,
-        metalness: 0.86,
-        roughness: 0.12,
+        emissiveIntensity: 0.62,
+        metalness: 0.88,
+        roughness: 0.14,
+        roughnessMap: glitterMap,
         flatShading: true,
       }),
-    [],
+    [glitterMap],
   );
   const baubleMat = useMemo(
     () =>
       new THREE.MeshPhysicalMaterial({
         color: '#FFFFFF',
         emissive: '#FF8CC6',
-        emissiveIntensity: 0.24,
-        metalness: 0.85,
-        roughness: 0.12,
+        emissiveIntensity: 0.26,
+        metalness: 0.88,
+        roughness: 0.16,
+        roughnessMap: glitterMap,
+        bumpMap: glitterMap,
+        bumpScale: 0.01,
         clearcoat: 1,
       }),
-    [],
+    [glitterMap],
   );
 
   const makeItems = (count: number, seed: number, rBias: number) => {
@@ -1467,11 +1418,12 @@ function HauteOrnaments({
       dropGeo.dispose();
       miniStarGeo.dispose();
       baubleGeo.dispose();
+      glitterMap.dispose();
       dropMat.dispose();
       miniStarMat.dispose();
       baubleMat.dispose();
     };
-  }, [dropGeo, miniStarGeo, baubleGeo, dropMat, miniStarMat, baubleMat]);
+  }, [dropGeo, miniStarGeo, baubleGeo, glitterMap, dropMat, miniStarMat, baubleMat]);
 
   useFrame(() => {
     const t = elapsedRef.current;
@@ -1583,6 +1535,7 @@ function BaseCrystalGifts({
     <group ref={groupRef}>
       {gifts.map((g, idx) => (
         <group key={`base-gift-${idx}`} position={g.pos} rotation={[0, g.yaw, 0]}>
+          {/* 精致磨砂琉璃礼盒盒身 + 盒盖 */}
           <mesh>
             <boxGeometry args={g.size} />
             <meshPhysicalMaterial
@@ -1590,99 +1543,139 @@ function BaseCrystalGifts({
               emissive={theme.foliageMid}
               emissiveIntensity={0.28}
               transparent
-              opacity={0.42}
+              opacity={0.48}
               roughness={0.14}
-              metalness={0.2}
+              metalness={0.28}
               clearcoat={1}
               depthWrite={false}
             />
           </mesh>
+          <mesh position={[0, g.size[1] * 0.44, 0]}>
+            <boxGeometry args={[g.size[0] * 1.06, g.size[1] * 0.18, g.size[2] * 1.06]} />
+            <meshPhysicalMaterial
+              color={theme.foliageTip}
+              emissive={theme.foliageLight}
+              emissiveIntensity={0.24}
+              transparent
+              opacity={0.55}
+              roughness={0.16}
+              clearcoat={1}
+              depthWrite={false}
+            />
+          </mesh>
+          {/* 十字香槟金缎带 */}
           <mesh>
-            <boxGeometry args={[g.size[0] * 1.03, g.size[1] * 1.03, 0.055]} />
-            <meshBasicMaterial color={theme.ribbonGold} transparent opacity={0.82} toneMapped={false} />
+            <boxGeometry args={[g.size[0] * 1.05, g.size[1] * 1.06, 0.055]} />
+            <meshStandardMaterial
+              color={theme.ribbonGold}
+              emissive={theme.ribbonGold}
+              emissiveIntensity={0.55}
+              metalness={0.8}
+              roughness={0.2}
+            />
           </mesh>
           <mesh>
-            <boxGeometry args={[0.055, g.size[1] * 1.03, g.size[2] * 1.03]} />
-            <meshBasicMaterial color={theme.ribbonGold} transparent opacity={0.82} toneMapped={false} />
+            <boxGeometry args={[0.055, g.size[1] * 1.06, g.size[2] * 1.05]} />
+            <meshStandardMaterial
+              color={theme.ribbonGold}
+              emissive={theme.ribbonGold}
+              emissiveIntensity={0.55}
+              metalness={0.8}
+              roughness={0.2}
+            />
           </mesh>
+          {/* 顶部 3D 立体双环丝带蝴蝶结 */}
+          <group position={[0, g.size[1] * 0.56, 0]}>
+            <mesh position={[-0.075, 0.03, 0]} rotation={[0.2, 0.3, 0.55]}>
+              <torusGeometry args={[0.075, 0.02, 8, 18]} />
+              <meshStandardMaterial
+                color={theme.ribbonGold}
+                emissive={theme.ribbonGold}
+                emissiveIntensity={0.65}
+                metalness={0.85}
+                roughness={0.18}
+              />
+            </mesh>
+            <mesh position={[0.075, 0.03, 0]} rotation={[0.2, -0.3, -0.55]}>
+              <torusGeometry args={[0.075, 0.02, 8, 18]} />
+              <meshStandardMaterial
+                color={theme.ribbonGold}
+                emissive={theme.ribbonGold}
+                emissiveIntensity={0.65}
+                metalness={0.85}
+                roughness={0.18}
+              />
+            </mesh>
+            <mesh>
+              <sphereGeometry args={[0.034, 8, 6]} />
+              <meshBasicMaterial color={theme.starCore} toneMapped={false} />
+            </mesh>
+          </group>
         </group>
       ))}
     </group>
   );
 }
 
-function createSnowCrystalTexture(): THREE.CanvasTexture {
-  const size = 128;
-  const half = size / 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.translate(half, half);
-    const grad = ctx.createRadialGradient(0, 0, 1, 0, 0, half * 0.85);
-    grad.addColorStop(0, 'rgba(255,255,255,0.95)');
-    grad.addColorStop(0.28, 'rgba(255,232,248,0.42)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(0, 0, half * 0.85, 0, Math.PI * 2);
-    ctx.fill();
+const HD_SNOW_VERTEX = /* glsl */ `
+  uniform float uTime;
+  uniform float uDpr;
+  attribute float aTile;
+  attribute float aSpin;
+  attribute float aPhase;
+  attribute float aSize;
 
-    ctx.strokeStyle = 'rgba(255,250,255,0.96)';
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    const arm = 46;
-    for (let i = 0; i < 6; i += 1) {
-      ctx.rotate(Math.PI / 3);
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, -arm);
-      ctx.moveTo(0, -arm * 0.62);
-      ctx.lineTo(arm * 0.28, -arm * 0.86);
-      ctx.moveTo(0, -arm * 0.62);
-      ctx.lineTo(-arm * 0.28, -arm * 0.86);
-      ctx.moveTo(0, -arm * 0.34);
-      ctx.lineTo(arm * 0.2, -arm * 0.5);
-      ctx.moveTo(0, -arm * 0.34);
-      ctx.lineTo(-arm * 0.2, -arm * 0.5);
-      ctx.stroke();
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
-}
+  varying float vTile;
+  varying float vSpin;
+  varying float vAlpha;
 
-function createBokehTexture(): THREE.CanvasTexture {
-  const size = 96;
-  const half = size / 2;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-    grad.addColorStop(0, 'rgba(255, 224, 244, 0.32)');
-    grad.addColorStop(0.62, 'rgba(255, 198, 232, 0.14)');
-    grad.addColorStop(0.84, 'rgba(255, 236, 200, 0.2)');
-    grad.addColorStop(1, 'rgba(255, 236, 200, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
+  void main() {
+    vTile = aTile;
+    vSpin = aPhase + uTime * aSpin;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    float dist = max(0.5, -mvPosition.z);
+    // 贴近镜头 2.2m 内平滑淡出，杜绝巨型雪花挡镜头！
+    float nearFade = smoothstep(2.2, 5.2, dist);
+    float farFade = 1.0 - smoothstep(18.0, 28.0, dist);
+    vAlpha = nearFade * farFade * (0.48 + 0.34 * sin(uTime * 1.8 + aPhase * 6.283));
+    gl_PointSize = clamp(aSize * (165.0 / dist) * uDpr, 3.0 * uDpr, 24.0 * uDpr);
+    gl_Position = projectionMatrix * mvPosition;
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
-}
+`;
+
+const HD_SNOW_FRAGMENT = /* glsl */ `
+  uniform sampler2D uAtlas;
+  uniform vec3 uColor;
+  varying float vTile;
+  varying float vSpin;
+  varying float vAlpha;
+
+  void main() {
+    if (vAlpha <= 0.01) discard;
+    vec2 centered = gl_PointCoord - 0.5;
+    if (length(centered) > 0.5) discard;
+    float c = cos(vSpin);
+    float s = sin(vSpin);
+    vec2 rot = vec2(centered.x * c - centered.y * s, centered.x * s + centered.y * c) + 0.5;
+    if (rot.x < 0.02 || rot.x > 0.98 || rot.y < 0.02 || rot.y > 0.98) discard;
+    float tileIdx = floor(vTile + 0.5);
+    vec2 atlasUv = (vec2(mod(tileIdx, 2.0), floor(tileIdx * 0.5)) + rot) * 0.5;
+    vec4 tex = texture2D(uAtlas, atlasUv);
+    if (tex.a < 0.02) discard;
+    gl_FragColor = vec4(uColor * 1.12, tex.a * vAlpha);
+  }
+`;
 
 function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES }) {
+  const { gl } = useThree();
   const snowRef = useRef<THREE.Points>(null);
   const bgStarsRef = useRef<THREE.Points>(null);
   const bokehRef = useRef<THREE.Points>(null);
   const ripplesRef = useRef<THREE.InstancedMesh>(null);
 
-  const snowTexture = useMemo(createSnowCrystalTexture, []);
-  const bokehTexture = useMemo(createBokehTexture, []);
+  const snowAtlas = useMemo(createHdSnowAtlasTexture, []);
+  const bokehTexture = useMemo(createCinemaBokehTexture, []);
+  const pinpointTex = useMemo(createPinpointStarTexture, []);
   const rippleGeo = useMemo(() => {
     const g = new THREE.RingGeometry(0.14, 0.19, 24);
     g.rotateX(-Math.PI / 2);
@@ -1720,7 +1713,7 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
       const phi = Math.acos(2 * rand() - 1);
       const r = 26 + rand() * 32;
       pos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
-      pos[i * 3 + 1] = Math.max(-2, Math.cos(phi) * r);
+      pos[i * 3 + 1] = Math.cos(phi) * r;
       pos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
     }
     const g = new THREE.BufferGeometry();
@@ -1733,9 +1726,9 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
     const pos = new Float32Array(BOKEH_COUNT * 3);
     for (let i = 0; i < BOKEH_COUNT; i += 1) {
       const a = rand() * Math.PI * 2;
-      const r = 5.5 + rand() * 5.2;
+      const r = 6.2 + rand() * 5.6;
       pos[i * 3] = Math.cos(a) * r;
-      pos[i * 3 + 1] = -2.2 + rand() * 6.8;
+      pos[i * 3 + 1] = -2.2 + rand() * 7.2;
       pos[i * 3 + 2] = Math.sin(a) * r;
     }
     const g = new THREE.BufferGeometry();
@@ -1746,26 +1739,62 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
   const { snowGeo, snowSeeds } = useMemo(() => {
     const rand = createSeededRandom(271828);
     const pos = new Float32Array(SNOW_COUNT * 3);
+    const tiles = new Float32Array(SNOW_COUNT);
+    const spins = new Float32Array(SNOW_COUNT);
+    const phases = new Float32Array(SNOW_COUNT);
+    const sizes = new Float32Array(SNOW_COUNT);
     const seeds = Array.from({ length: SNOW_COUNT }, (_, i) => {
-      const x = (rand() - 0.5) * 14;
-      const y = TREE_BASE_Y + rand() * 12.5;
-      const z = (rand() - 0.5) * 14;
+      const x = (rand() - 0.5) * 16;
+      const y = TREE_BASE_Y + rand() * 13.5;
+      const z = (rand() - 0.5) * 16;
       pos[i * 3] = x;
       pos[i * 3 + 1] = y;
       pos[i * 3 + 2] = z;
+      tiles[i] = i % 4;
+      spins[i] = (rand() > 0.5 ? 1 : -1) * (0.35 + rand() * 0.65);
+      phases[i] = rand();
+      sizes[i] = 0.42 + rand() * 0.48;
       return {
         x,
         y,
         z,
         speed: 0.42 + rand() * 0.5,
         sway: 0.35 + rand() * 0.55,
-        phase: rand() * Math.PI * 2,
+        phase: phases[i] * Math.PI * 2,
       };
     });
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('aTile', new THREE.BufferAttribute(tiles, 1));
+    g.setAttribute('aSpin', new THREE.BufferAttribute(spins, 1));
+    g.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    g.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
     return { snowGeo: g, snowSeeds: seeds };
   }, []);
+
+  const snowUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uDpr: { value: Math.min(window.devicePixelRatio || 1, 2) },
+      uAtlas: { value: snowAtlas },
+      uColor: { value: new THREE.Color('#FFF2F9') },
+    }),
+    [snowAtlas],
+  );
+
+  const snowMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: snowUniforms,
+        vertexShader: HD_SNOW_VERTEX,
+        fragmentShader: HD_SNOW_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    [snowUniforms],
+  );
 
   const scratchPos = useMemo(() => new THREE.Vector3(), []);
   const scratchQuat = useMemo(() => new THREE.Quaternion(), []);
@@ -1774,23 +1803,38 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
 
   useEffect(() => {
     rippleMat.color.set(TREE_THEMES[themeId].groundColor);
-  }, [themeId, rippleMat]);
+    (snowUniforms.uColor.value as THREE.Color).set(TREE_THEMES[themeId].foliageTip);
+  }, [themeId, rippleMat, snowUniforms]);
 
   useEffect(() => {
     return () => {
-      snowTexture.dispose();
+      snowAtlas.dispose();
+      snowMat.dispose();
       bokehTexture.dispose();
+      pinpointTex.dispose();
       rippleGeo.dispose();
       rippleMat.dispose();
       bgGeo.dispose();
       bokehGeo.dispose();
       snowGeo.dispose();
     };
-  }, [snowTexture, bokehTexture, rippleGeo, rippleMat, bgGeo, bokehGeo, snowGeo]);
+  }, [
+    snowAtlas,
+    snowMat,
+    bokehTexture,
+    pinpointTex,
+    rippleGeo,
+    rippleMat,
+    bgGeo,
+    bokehGeo,
+    snowGeo,
+  ]);
 
   useFrame((state, delta) => {
     const t = state.clock.elapsedTime;
     const safeDt = Math.min(delta, 0.05);
+    snowUniforms.uTime.value = t;
+    snowUniforms.uDpr.value = gl.getPixelRatio();
     if (bgStarsRef.current) bgStarsRef.current.rotation.y = t * 0.014;
     if (bokehRef.current) bokehRef.current.rotation.y = -t * 0.028;
 
@@ -1802,7 +1846,7 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
         const wx = s.x + Math.sin(t * s.sway + s.phase) * 0.4;
         const wz = s.z + Math.cos(t * s.sway * 0.8 + s.phase) * 0.4;
         if (s.y < TREE_BASE_Y - 0.14) {
-          if (wx * wx + wz * wz < 34) {
+          if (wx * wx + wz * wz < 36) {
             const slot = ripples.current[rippleCursorRef.current];
             rippleCursorRef.current = (rippleCursorRef.current + 1) % SNOW_RIPPLE_POOL;
             slot.active = true;
@@ -1810,7 +1854,7 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
             slot.x = wx;
             slot.z = wz;
           }
-          s.y = 8.8;
+          s.y = 9.5;
         }
         attr.setXYZ(i, wx, s.y, wz);
       }
@@ -1852,8 +1896,9 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
     <group>
       <points ref={bgStarsRef} geometry={bgGeo} frustumCulled={false}>
         <pointsMaterial
+          map={pinpointTex}
           color="#FFF2FB"
-          size={0.14}
+          size={0.34}
           transparent
           opacity={0.78}
           sizeAttenuation
@@ -1865,26 +1910,15 @@ function TreeAtmosphereBackdrop({ themeId }: { themeId: keyof typeof TREE_THEMES
         <pointsMaterial
           map={bokehTexture}
           color={theme.foliageLight}
-          size={1.2}
+          size={1.35}
           transparent
-          opacity={0.24}
+          opacity={0.26}
           sizeAttenuation
           depthWrite={false}
           blending={THREE.AdditiveBlending}
         />
       </points>
-      <points ref={snowRef} geometry={snowGeo} frustumCulled={false}>
-        <pointsMaterial
-          map={snowTexture}
-          color={theme.foliageTip}
-          size={0.34}
-          transparent
-          opacity={0.6}
-          sizeAttenuation
-          depthWrite={false}
-          blending={THREE.AdditiveBlending}
-        />
-      </points>
+      <points ref={snowRef} geometry={snowGeo} material={snowMat} frustumCulled={false} />
       <instancedMesh
         ref={ripplesRef}
         args={[rippleGeo, rippleMat, SNOW_RIPPLE_POOL]}
@@ -1969,7 +2003,7 @@ function CinematicTreeCamera({
 
   const isPortrait = size.width > 0 && size.height > size.width * 1.1;
   const baseFov = isPortrait ? 50 : 44;
-  const heroDist = isPortrait ? 15.2 : 11.6;
+  const heroDist = isPortrait ? 16.4 : 12.6;
 
   const desiredPos = useMemo(() => new THREE.Vector3(), []);
   const desiredTarget = useMemo(() => new THREE.Vector3(), []);
@@ -2006,38 +2040,42 @@ function CinematicTreeCamera({
     let followLambda = 6.2;
 
     if (t < PHASE0_IGNITE_END) {
-      // 0.0–0.6s：极低贴镜面冰湖近景，迎接粉金光滴破冰落湖
+      // 0.0–0.6s：极低蚂蚁仰角贴地机位（68° 超广角），金环与轨道从镜头边缘呼啸掠过
       const p = easeOutCubic(t / PHASE0_IGNITE_END);
-      const angle = -0.35 + p * 0.12;
-      const radius = THREE.MathUtils.lerp(2.6, 3.6, p);
-      const camY = THREE.MathUtils.lerp(-2.45, -2.55, p);
+      const angle = -0.35 + p * 0.1;
+      const radius = THREE.MathUtils.lerp(4.1, 4.6, p);
+      const camY = THREE.MathUtils.lerp(-3.15, -3.22, p);
       desiredPos.set(Math.sin(angle) * radius, camY, Math.cos(angle) * radius);
-      desiredTarget.set(0, THREE.MathUtils.lerp(-2.2, -2.9, p), 0);
-      targetFov = 58;
+      desiredTarget.set(0, THREE.MathUtils.lerp(-2.5, -3.2, p), 0);
+      targetFov = 68;
       targetRoll = 0;
       followLambda = 8.0;
     } else if (t < PHASE1_END) {
-      // 0.6–3.6s：震撼核心！单根 12 圈星尘光刃直冲云霄 + 镜头优雅大弧线仰升并持续宏大拉远（天地骤开！）
+      // 0.6–3.6s：真正体现巨树体量感的两段式史诗运镜！
+      // 前半段（0.6–2.0s）：机位紧贴树底不退、68° 仰头死盯螺旋直冲云霄，压迫感拉满；
+      // 后半段（2.0–3.6s）：指数级航拍大拉远，一口气把 14 圈层叠光塔与脚下微缩铁轨完整框进震撼巨幅！
       const p = clamp01((t - PHASE0_IGNITE_END) / (PHASE1_END - PHASE0_IGNITE_END));
-      const smoothP = easeInOutCubic(p);
-      // 面向弯月与极光主幕（-Z 方向作为背景，相机主要位于 +Z 弧段）
-      const angle = -0.23 + smoothP * 0.72;
-      const radius = THREE.MathUtils.lerp(3.6, heroDist * 0.86, Math.pow(p, 0.82));
-      const camY = THREE.MathUtils.lerp(-2.55, 2.25, smoothP);
-      const lookY = THREE.MathUtils.lerp(-2.5, 3.45, Math.pow(p, 0.92));
+      const holdLowP = clamp01(p / 0.48);
+      const pullBackP = clamp01((p - 0.42) / 0.58);
+      const expPull = pullBackP * pullBackP * (3 - 2 * pullBackP);
+
+      const angle = -0.25 + easeInOutCubic(p) * 0.85;
+      const radius = THREE.MathUtils.lerp(4.6, 5.7, holdLowP) + expPull * (heroDist * 0.94 - 5.7);
+      const camY = THREE.MathUtils.lerp(-3.22, -1.75, holdLowP) + expPull * 3.85;
+      const lookY = THREE.MathUtils.lerp(-3.2, 4.7, Math.pow(p, 0.85));
 
       desiredPos.set(Math.sin(angle) * radius, camY, Math.cos(angle) * radius);
       desiredTarget.set(0, lookY, 0);
-      targetFov = THREE.MathUtils.lerp(58, baseFov + 2, smoothP);
-      targetRoll = Math.sin(p * Math.PI) * 0.068; // 优雅 +3.9° 电影摇臂倾斜感
-      followLambda = 5.6;
+      targetFov = THREE.MathUtils.lerp(68, baseFov + 3, expPull);
+      targetRoll = Math.sin(p * Math.PI) * 0.072;
+      followLambda = 5.8;
     } else if (t < PHASE2_END) {
-      // 3.6–4.8s：顶星引爆宽银幕水平耀斑 + 0.22s 冲击微震 + 缓慢推进定格 20 切面钻石星
+      // 3.6–4.8s：顶星引爆 1024px 宽银幕耀斑 + 0.24s 冲击微震 + 推进定格 20 切面钻石星
       const p = clamp01((t - PHASE1_END) / (PHASE2_END - PHASE1_END));
       const slowP = easeOutCubic(p);
-      const angle = 0.49 - slowP * 0.14;
-      const radius = THREE.MathUtils.lerp(heroDist * 0.86, isPortrait ? 7.6 : 5.8, slowP);
-      const camY = THREE.MathUtils.lerp(2.25, 3.85, slowP);
+      const angle = 0.6 - slowP * 0.2;
+      const radius = THREE.MathUtils.lerp(heroDist * 0.94, isPortrait ? 8.2 : 6.2, slowP);
+      const camY = THREE.MathUtils.lerp(2.1, 4.45, slowP);
 
       const sinceImpact = t - PHASE1_END;
       const shakeAmp = sinceImpact < 0.24 ? Math.exp(-sinceImpact * 14.0) * 0.1 : 0;
@@ -2049,17 +2087,17 @@ function CinematicTreeCamera({
         camY + shakeY,
         Math.cos(angle) * radius,
       );
-      desiredTarget.set(0, THREE.MathUtils.lerp(3.45, 4.15, slowP), 0);
-      targetFov = THREE.MathUtils.lerp(baseFov + 2, 40, slowP);
+      desiredTarget.set(0, THREE.MathUtils.lerp(4.7, 4.78, slowP), 0);
+      targetFov = THREE.MathUtils.lerp(baseFov + 3, 40, slowP);
       targetRoll = 0;
       followLambda = 6.8;
     } else if (t < PHASE3_END) {
-      // 4.8–8.2s：瀑布成树 + 冰湖全倒影 + 树底星光小火车显现，镜头宏大舒展落位黄金全景
+      // 4.8–8.2s：瀑布成树 + 蝴蝶结礼盒 + 树底星光小火车显现，镜头宏大落位巨树英雄全景
       const p = easeInOutCubic((t - PHASE2_END) / (PHASE3_END - PHASE2_END));
-      const angle = 0.35 - p * 0.1;
-      const radius = THREE.MathUtils.lerp(isPortrait ? 7.6 : 5.8, heroDist, p);
-      const camY = THREE.MathUtils.lerp(3.85, 1.15, p);
-      const lookY = THREE.MathUtils.lerp(4.15, 0.48, p);
+      const angle = 0.4 - p * 0.15;
+      const radius = THREE.MathUtils.lerp(isPortrait ? 8.2 : 6.2, heroDist, p);
+      const camY = THREE.MathUtils.lerp(4.45, 1.25, p);
+      const lookY = THREE.MathUtils.lerp(4.78, 0.55, p);
 
       desiredPos.set(Math.sin(angle) * radius, camY, Math.cos(angle) * radius);
       desiredTarget.set(0, lookY, 0);

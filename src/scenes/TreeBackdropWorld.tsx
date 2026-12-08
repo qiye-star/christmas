@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { TREE_THEMES } from './treeTheaterStore';
 import type { TreeThemeId } from './treeTheaterStore';
 
-const TREE_BASE_Y = -3.25;
+const TREE_BASE_Y = -3.65;
 const SCRATCH_COL = new THREE.Color();
 
 function createSeededRandom(seed: number): () => number {
@@ -297,7 +297,7 @@ function SkyMeteors({
 /* 3. 树底绕轨发光微缩星光小火车（车头灯 + 3 节车厢 + 粉金星尘烟圈）       */
 /* ------------------------------------------------------------------ */
 
-const TRAIN_RADIUS = 3.58;
+const TRAIN_RADIUS = 4.08;
 const SMOKE_COUNT = 16;
 
 function BaseStarlightTrain({
@@ -309,7 +309,8 @@ function BaseStarlightTrain({
   themeId: TreeThemeId;
   scatterRef: React.MutableRefObject<number>;
 }) {
-  const rootRef = useRef<THREE.Group>(null);
+  const trainCarsGroupRef = useRef<THREE.Group>(null);
+  const trackMatRef = useRef<THREE.MeshBasicMaterial>(null);
   const carsRef = useRef<Array<THREE.Group | null>>([]);
   const smokeRef = useRef<THREE.InstancedMesh>(null);
 
@@ -358,13 +359,21 @@ function BaseStarlightTrain({
   useFrame((state, delta) => {
     const t = elapsedRef.current;
     const safeDt = Math.min(delta, 0.05);
-    const showP = clamp01((t - 5.8) / 1.4);
     const scatter = scatterRef.current;
+
+    // 树底微缩金丝轨道在开场 0.25s 即微亮显现，作为巨树底部的尺度参照锚点！
+    if (trackMatRef.current) {
+      const trackVis = clamp01((t - 0.2) / 0.8) * (1 - scatter * 0.92);
+      trackMatRef.current.opacity = trackVis * 0.48;
+      trackMatRef.current.visible = trackVis > 0.01;
+    }
+
+    const showP = clamp01((t - 5.8) / 1.4);
     const visScale = easeOutBack(showP) * (1 - scatter * 0.92);
 
-    if (rootRef.current) {
-      rootRef.current.visible = visScale > 0.02;
-      rootRef.current.scale.setScalar(Math.max(0.001, visScale));
+    if (trainCarsGroupRef.current) {
+      trainCarsGroupRef.current.visible = visScale > 0.02;
+      trainCarsGroupRef.current.scale.setScalar(Math.max(0.001, visScale));
     }
     if (visScale <= 0.02) return;
 
@@ -424,13 +433,27 @@ function BaseStarlightTrain({
   const theme = TREE_THEMES[themeId];
 
   return (
-    <group ref={rootRef}>
+    <group>
+      {/* 双圈微缩金丝铁轨（开场即作为树底尺度参照锚点亮起） */}
       <mesh position={[0, TREE_BASE_Y - 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[TRAIN_RADIUS - 0.04, TRAIN_RADIUS + 0.04, 96]} />
+        <ringGeometry args={[TRAIN_RADIUS - 0.085, TRAIN_RADIUS - 0.045, 96]} />
+        <meshBasicMaterial
+          ref={trackMatRef}
+          color={theme.ribbonGold}
+          transparent
+          opacity={0}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh position={[0, TREE_BASE_Y - 0.16, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[TRAIN_RADIUS + 0.045, TRAIN_RADIUS + 0.085, 96]} />
         <meshBasicMaterial
           color={theme.ribbonGold}
           transparent
-          opacity={0.42}
+          opacity={0.32}
           blending={THREE.AdditiveBlending}
           side={THREE.DoubleSide}
           depthWrite={false}
@@ -438,50 +461,114 @@ function BaseStarlightTrain({
         />
       </mesh>
 
-      {[0, 1, 2, 3].map((idx) => (
-        <group
-          key={`train-car-${idx}`}
-          ref={(el) => {
-            carsRef.current[idx] = el;
-          }}
-        >
-          <mesh position={[0, 0.07, 0]}>
-            <boxGeometry args={[0.2, 0.16, idx === 0 ? 0.44 : 0.36]} />
-            <meshStandardMaterial
-              color={idx === 0 ? '#781D4E' : '#962862'}
-              emissive={theme.foliageMid}
-              emissiveIntensity={0.35}
-              metalness={0.55}
-              roughness={0.25}
-            />
-          </mesh>
-          <mesh position={[0, 0.165, 0]}>
-            <boxGeometry args={[0.22, 0.028, idx === 0 ? 0.46 : 0.38]} />
-            <meshBasicMaterial color={theme.ribbonGold} toneMapped={false} />
-          </mesh>
-          <mesh position={[0, 0.08, 0]}>
-            <boxGeometry args={[0.21, 0.06, idx === 0 ? 0.2 : 0.24]} />
-            <meshBasicMaterial color="#FFF0B8" toneMapped={false} />
-          </mesh>
-          {idx === 0 ? (
-            <>
-              <mesh position={[0, 0.22, 0.12]}>
-                <cylinderGeometry args={[0.042, 0.032, 0.14, 8]} />
-                <meshStandardMaterial color="#FFE08A" metalness={0.8} roughness={0.2} />
-              </mesh>
-              <mesh position={[0, 0.08, 0.24]}>
-                <sphereGeometry args={[0.042, 8, 6]} />
-                <meshBasicMaterial
-                  color={new THREE.Color('#FFF8D0').multiplyScalar(2.0)}
-                  toneMapped={false}
-                />
-              </mesh>
-            </>
-          ) : null}
-        </group>
-      ))}
+      <group ref={trainCarsGroupRef}>
+        {[0, 1, 2, 3].map((idx) => (
+          <group
+            key={`train-car-${idx}`}
+            ref={(el) => {
+              carsRef.current[idx] = el;
+            }}
+          >
+            {idx === 0 ? (
+              /* 精致蒸汽机车头：圆筒锅炉 + 驾驶室 + 烟囱 + 金色轮毂 + 暖光头灯锥 */
+              <>
+                <mesh position={[0, 0.1, 0.08]} rotation={[Math.PI / 2, 0, 0]}>
+                  <cylinderGeometry args={[0.095, 0.095, 0.34, 14]} />
+                  <meshPhysicalMaterial
+                    color="#781A4E"
+                    emissive={theme.foliageMid}
+                    emissiveIntensity={0.35}
+                    metalness={0.68}
+                    roughness={0.22}
+                    clearcoat={0.8}
+                  />
+                </mesh>
+                <mesh position={[0, 0.14, -0.11]}>
+                  <boxGeometry args={[0.21, 0.22, 0.18]} />
+                  <meshPhysicalMaterial
+                    color="#8E225C"
+                    emissive={theme.foliageMid}
+                    emissiveIntensity={0.32}
+                    metalness={0.58}
+                    roughness={0.24}
+                  />
+                </mesh>
+                <mesh position={[0, 0.26, -0.11]}>
+                  <boxGeometry args={[0.24, 0.028, 0.22]} />
+                  <meshBasicMaterial color={theme.ribbonGold} toneMapped={false} />
+                </mesh>
+                <mesh position={[0, 0.16, -0.11]}>
+                  <boxGeometry args={[0.22, 0.08, 0.1]} />
+                  <meshBasicMaterial color="#FFF2BE" toneMapped={false} />
+                </mesh>
+                <mesh position={[0, 0.24, 0.15]}>
+                  <cylinderGeometry args={[0.048, 0.032, 0.14, 10]} />
+                  <meshStandardMaterial color="#FFE28C" metalness={0.85} roughness={0.18} />
+                </mesh>
+                <mesh position={[0, 0.1, 0.26]}>
+                  <sphereGeometry args={[0.045, 10, 8]} />
+                  <meshBasicMaterial
+                    color={new THREE.Color('#FFF8D4').multiplyScalar(2.1)}
+                    toneMapped={false}
+                  />
+                </mesh>
+                {/* 柔和锥形车头探照光束 */}
+                <mesh position={[0, 0.09, 0.56]} rotation={[-Math.PI / 2, 0, 0]}>
+                  <coneGeometry args={[0.2, 0.62, 12, 1, true]} />
+                  <meshBasicMaterial
+                    color="#FFE8A8"
+                    transparent
+                    opacity={0.18}
+                    blending={THREE.AdditiveBlending}
+                    side={THREE.DoubleSide}
+                    depthWrite={false}
+                    toneMapped={false}
+                  />
+                </mesh>
+              </>
+            ) : (
+              /* 精致流光客车车厢：圆润拱顶 + 暖窗 + 金色饰条 */
+              <>
+                <mesh position={[0, 0.11, 0]}>
+                  <boxGeometry args={[0.2, 0.17, 0.36]} />
+                  <meshPhysicalMaterial
+                    color="#962862"
+                    emissive={theme.foliageMid}
+                    emissiveIntensity={0.34}
+                    metalness={0.58}
+                    roughness={0.24}
+                    clearcoat={0.75}
+                  />
+                </mesh>
+                <mesh position={[0, 0.205, 0]} rotation={[Math.PI / 2, 0, 0]}>
+                  <cylinderGeometry args={[0.1, 0.1, 0.37, 10, 1, false, 0, Math.PI]} />
+                  <meshStandardMaterial color="#FFE28C" metalness={0.82} roughness={0.2} />
+                </mesh>
+                <mesh position={[0, 0.12, 0]}>
+                  <boxGeometry args={[0.21, 0.065, 0.25]} />
+                  <meshBasicMaterial color="#FFF0B8" toneMapped={false} />
+                </mesh>
+              </>
+            )}
 
-      <instancedMesh ref={smokeRef} args={[smokeGeo, smokeMat, SMOKE_COUNT]} frustumCulled={false} />
+            {/* 精致金色车轮 */}
+            {[-0.1, 0.1].map((sideX) =>
+              [-0.1, 0.1].map((zOff) => (
+                <mesh
+                  key={`wheel-${idx}-${sideX}-${zOff}`}
+                  position={[sideX, 0.025, zOff]}
+                  rotation={[0, Math.PI / 2, 0]}
+                >
+                  <torusGeometry args={[0.032, 0.01, 6, 12]} />
+                  <meshStandardMaterial color="#FFE08A" metalness={0.88} roughness={0.18} />
+                </mesh>
+              )),
+            )}
+          </group>
+        ))}
+
+        <instancedMesh ref={smokeRef} args={[smokeGeo, smokeMat, SMOKE_COUNT]} frustumCulled={false} />
+      </group>
     </group>
   );
 }
