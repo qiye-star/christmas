@@ -6,6 +6,8 @@
   "description": "午夜微缩星境 · 圣诞跨年礼物 —— 触屏优先的果冻海微缩群岛互动 3D 网站",
   "scripts": {
     "dev": "vite",
+    "server": "py -3.12 -m uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload",
+    "test:mail": "py -3.12 backend/test_mail.py",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",

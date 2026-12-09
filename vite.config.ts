@@ -7,6 +7,15 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    allowedHosts: ['a.sunliang.cyou'],
+    proxy: {
+      '/api': {
+        target:
+          (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+            ?.VITE_BACKEND_URL || 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+    },
   },
   build: {
     target: 'es2020',

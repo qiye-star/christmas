@@ -125,35 +125,78 @@ export function playCouponStampSfx(): void {
   }
 }
 
-/** 蜡封逐渐撕开 + 信封盖缓掀微光音效。 */
+/** 蜡封蓄力龟裂 → 3D 爆裂星散冲击 → 信封盖缓掀与信笺跃出音效（精确对齐 2.1s 时间轴）。 */
 export function playWaxSealCrackSfx(): void {
   const ctx = getCtx();
   if (!ctx) return;
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.01;
-    // 渐进撕蜡细碎声（0.0–0.65s）
-    [0, 0.14, 0.28, 0.44, 0.58].forEach((offset, idx) => {
-      playBellTone(ctx, now + offset, 210 + idx * 45, 0.055 + idx * 0.008, 0.085, 'triangle');
+    // Beat 1（0.0–0.56s）：蛛网金纹加速龟裂 + 蓄力上行高频晶响
+    [0.0, 0.14, 0.27, 0.39, 0.49, 0.56].forEach((offset, idx) => {
+      playBellTone(ctx, now + offset, 260 + idx * 115, 0.05 + idx * 0.009, 0.09, 'triangle');
     });
-    // 蜡封完全撕离、信封盖缓缓掀开时的温柔星铃上行（0.65–1.35s）
-    playBellTone(ctx, now + 0.68, 587.33, 0.08, 0.95, 'sine');
-    playBellTone(ctx, now + 0.84, 880, 0.085, 1.15, 'sine');
-    playBellTone(ctx, now + 1.02, 1174.66, 0.075, 1.35, 'sine');
+
+    // Beat 2（0.62s）：蜡封瞬间 3D 爆裂低频冲击 + 晶碎星爆
+    const boomAt = now + 0.62;
+    const dur = 0.42;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.5);
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(520, boomAt);
+    filter.Q.setValueAtTime(0.9, boomAt);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.19, boomAt);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, boomAt + dur);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(boomAt);
+
+    // 爆裂低音沉震 + 璀璨星屑四溅和弦
+    playBellTone(ctx, boomAt, 130, 0.18, 0.28, 'sine');
+    [783.99, 1046.5, 1318.51, 1567.98, 2093.0].forEach((freq, i) => {
+      playBellTone(ctx, boomAt + 0.02 + i * 0.045, freq, 0.08, 0.95, 'sine');
+    });
+
+    // Beat 3（1.26–1.90s）：信封盖优雅掀开、高定信笺跃出时的温暖竖琴上行
+    [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, i) => {
+      playBellTone(ctx, now + 1.28 + i * 0.11, freq, 0.072, 1.35, 'sine');
+    });
   } catch {
     // 静默降级
   }
 }
 
-/** 邮筒开场飞信星光和弦。 */
+/** 邮筒 4.2s 电影大片开场音效：北极星门扉苏醒 → 光柱贯顶冲击 → 螺旋金带托信升空。 */
 export function playPostboxIntroSfx(): void {
   const ctx = getCtx();
   if (!ctx) return;
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.02;
-    [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, i) => {
-      playBellTone(ctx, now + 0.45 + i * 0.16, freq, 0.065, 1.25, 'sine');
+    // 0.0–1.25s：星辉门扉渐亮低鸣 + 逐级星铃蓄能
+    playBellTone(ctx, now + 0.05, 196.0, 0.09, 1.35, 'sine');
+    [392.0, 493.88, 587.33, 783.99].forEach((freq, i) => {
+      playBellTone(ctx, now + 0.25 + i * 0.24, freq, 0.052, 1.0, 'sine');
+    });
+
+    // 1.32s：极光圣柱直击邮筒冲击波（低音共鸣 + 双星辉）
+    const impactAt = now + 1.32;
+    playBellTone(ctx, impactAt, 146.83, 0.16, 0.55, 'triangle');
+    playBellTone(ctx, impactAt + 0.02, 587.33, 0.095, 1.5, 'sine');
+    playBellTone(ctx, impactAt + 0.08, 1174.66, 0.085, 1.65, 'sine');
+
+    // 1.68–3.05s：螺旋金带托起双信封优雅舒展
+    [523.25, 659.25, 783.99, 987.77, 1318.51, 1567.98].forEach((freq, i) => {
+      playBellTone(ctx, now + 1.68 + i * 0.19, freq, 0.068, 1.45, 'sine');
     });
   } catch {
     // 静默降级

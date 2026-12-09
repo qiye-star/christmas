@@ -1,13 +1,12 @@
 /**
- * 📮 3D 午夜极光信笺驿站 WebGL 舞台 v2（共享单 Canvas + EffectComposer，零卡顿）。
+ * 📮 3D 午夜极光信笺驿站 WebGL 舞台 v4（共享单 Canvas + EffectComposer，零卡顿）。
  *
- * - 彻底移除粗糙几何路灯与扁平圆地板，接入混元 3D Pro 精雕高模邮筒（`ModelSlot id="postbox"`）与起伏微光雪丘；
- * - 360° 北极星 + 柔纱极光 + 隐约雪山天球 + 悬挂萤火星灯串 + 前景电影大光圈散景光斑（Bokeh）+ 远空慢掠折纸信使；
- * - 3.0s 震撼开场一镜到底：
- *   0.0–0.95s：发光折纸流星信使拖着长金尾自北极星极光俯冲扎进雪地邮筒，激起暖金涟漪与星尘爆散；
- *   0.95–3.0s：螺旋金丝光带托举两封 3D 实体鎏金信封腾空舒展悬停；
- * - 全宽高比精确自适应（手机竖屏 / 平板 / 正方形分屏 / 桌面宽屏均 100% 居中不裁边）；
- * - 拆信 / 重读时：敞开的 3D 信封稳稳停驻于信纸正后下方作为实体底托，内部信笺物理跃出化为高定祝福信纸！
+ * 史诗级视觉与仪式感全面升级：
+ * - 无界星镜冰面 + 双层反向旋转鎏金星盘环（彻底消除硬边蓝色圆盘），衬托混元 3D Pro 精雕高模邮筒；
+ * - 3,600 粒针尖微星构筑的「极光星辉拱门（Starlight Portal Arch）」矗立于邮筒背后，开场逐层点亮；
+ * - 48 枚极空折纸星鸽与微缩鎏金信笺沿银河弧线巡航飞向北极星；
+ * - 4.2s 2.35:1 电影大片开场：仰望星辉门扉苏醒 → 北极星极光圣柱直击邮筒 + 横向电影镜头眩光 + 双金环冲击波 → 螺旋金带托信升空 + 电影环绕推拉运镜；
+ * - 16 块真 3D 立体蜡封碎片渐进龟裂爆裂启封：点击 3D 蜡封直接唤醒 → 蛛网金纹龟裂 + 聚能金环收缩 → 0.62s 16 块立体蜡屑 3D 爆裂炸开 + 120 火星粒子 + 横向眩光 + 0.16s 镜头微震 → 信封盖优雅掀开 + 袋口暖光漫出 + 3D 信笺物理跃出！
  */
 
 import { useEffect, useMemo, useRef } from 'react';
@@ -29,8 +28,13 @@ import type { PostboxStage } from './postboxTheaterStore';
 const GROUND_Y = -2.45;
 const POSTBOX_POS = new THREE.Vector3(0, GROUND_Y, -1.95);
 const MAIL_SLOT_WORLD = new THREE.Vector3(0, GROUND_Y + 1.65, -1.55);
-const INTRO_IMPACT_T = 0.92;
-const INTRO_DURATION = 2.95;
+const INTRO_IMPACT_T = 1.32;
+const INTRO_DURATION = 4.2;
+
+// 蜡封爆裂三段精确时间节点（与 PostboxScene 字幕及音效完全对齐）
+const WAX_CHARGE_DUR = 0.62;
+const WAX_FLAP_OPEN_T = 1.06;
+const WAX_LETTER_JUMP_T = 1.46;
 
 function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
@@ -68,8 +72,120 @@ function createOrigamiPlaneGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+/** 无界星镜冰面径向柔边贴图（中心幽蓝微反光，向外完全消融为透明，零圆盘硬边）。 */
+function createMirrorHorizonTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size / 2;
+    const g = ctx.createRadialGradient(cx, cx, 8, cx, cx, cx * 0.92);
+    g.addColorStop(0, 'rgba(38, 52, 98, 0.72)');
+    g.addColorStop(0.24, 'rgba(24, 34, 70, 0.55)');
+    g.addColorStop(0.55, 'rgba(13, 20, 44, 0.28)');
+    g.addColorStop(0.84, 'rgba(8, 13, 30, 0.05)');
+    g.addColorStop(1, 'rgba(8, 13, 30, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+
+    // 柔和极光镜面余晖
+    const auroraRefl = ctx.createRadialGradient(cx, cx - 22, 4, cx, cx, cx * 0.42);
+    auroraRefl.addColorStop(0, 'rgba(255, 214, 150, 0.22)');
+    auroraRefl.addColorStop(0.5, 'rgba(218, 138, 224, 0.09)');
+    auroraRefl.addColorStop(1, 'rgba(120, 180, 255, 0)');
+    ctx.fillStyle = auroraRefl;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** 电影级横向变形宽银幕镜头眩光（Anamorphic Lens Flare）贴图。 */
+function createAnamorphicFlareTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // 水平极光金白主拉丝光带
+    const hGrad = ctx.createLinearGradient(0, 0, w, 0);
+    hGrad.addColorStop(0, 'rgba(255, 210, 140, 0)');
+    hGrad.addColorStop(0.25, 'rgba(255, 196, 128, 0.24)');
+    hGrad.addColorStop(0.45, 'rgba(255, 240, 196, 0.82)');
+    hGrad.addColorStop(0.5, 'rgba(255, 255, 250, 1)');
+    hGrad.addColorStop(0.55, 'rgba(255, 240, 196, 0.82)');
+    hGrad.addColorStop(0.75, 'rgba(255, 174, 210, 0.24)');
+    hGrad.addColorStop(1, 'rgba(255, 174, 210, 0)');
+
+    ctx.fillStyle = hGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // 垂直柔化羽化，形成锋利而不生硬的横贯眩光
+    ctx.globalCompositeOperation = 'destination-in';
+    const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+    vGrad.addColorStop(0, 'rgba(255,255,255,0)');
+    vGrad.addColorStop(0.38, 'rgba(255,255,255,0.45)');
+    vGrad.addColorStop(0.5, 'rgba(255,255,255,1)');
+    vGrad.addColorStop(0.62, 'rgba(255,255,255,0.45)');
+    vGrad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** 蜡封蓄力爆裂时的蛛网炽金裂纹星芒贴图。 */
+function createSpiderwebCrackTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const cx = size / 2;
+    const cy = size / 2;
+    const glow = ctx.createRadialGradient(cx, cy, 4, cx, cy, 118);
+    glow.addColorStop(0, 'rgba(255, 252, 232, 1)');
+    glow.addColorStop(0.32, 'rgba(255, 224, 146, 0.72)');
+    glow.addColorStop(0.7, 'rgba(255, 162, 116, 0.18)');
+    glow.addColorStop(1, 'rgba(255, 162, 116, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, size, size);
+
+    ctx.strokeStyle = 'rgba(255, 250, 225, 0.96)';
+    ctx.lineCap = 'round';
+    const rand = createSeededRandom(987654);
+    for (let i = 0; i < 12; i += 1) {
+      const baseAngle = (i / 12) * Math.PI * 2 + (rand() - 0.5) * 0.22;
+      ctx.lineWidth = i % 2 === 0 ? 3.2 : 1.9;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      let r = 0;
+      let a = baseAngle;
+      for (let step = 0; step < 5; step += 1) {
+        r += 20 + rand() * 8;
+        a += (rand() - 0.5) * 0.28;
+        ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r);
+      }
+      ctx.stroke();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /* ------------------------------------------------------------------ */
-/* 512×320 高精烫金信封表面 + 三角盖滚边 + 星图内衬 + 有机熔蜡贴图        */
+/* 512×320 高精烫金信封表面 + 三角盖滚边 + 星图内衬 + 16 块真 3D 碎裂蜡封 */
 /* ------------------------------------------------------------------ */
 
 function createEnvelopeTexture(variant: 'open' | 'secret'): THREE.CanvasTexture {
@@ -83,18 +199,17 @@ function createEnvelopeTexture(variant: 'open' | 'secret'): THREE.CanvasTexture 
   if (ctx) {
     const bg = ctx.createLinearGradient(0, 0, w, h);
     if (variant === 'open') {
-      bg.addColorStop(0, '#782040');
+      bg.addColorStop(0, '#7A2040');
       bg.addColorStop(0.5, '#591430');
       bg.addColorStop(1, '#3D0C23');
     } else {
-      bg.addColorStop(0, '#1B2A5E');
-      bg.addColorStop(0.5, '#111A42');
+      bg.addColorStop(0, '#1C2C62');
+      bg.addColorStop(0.5, '#111B44');
       bg.addColorStop(1, '#090F2A');
     }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // 细腻棉麻特种纸纤维暗纹
     const rand = createSeededRandom(variant === 'open' ? 202612 : 202701);
     for (let i = 0; i < 1800; i += 1) {
       ctx.fillStyle = `rgba(255,244,232,${0.014 + rand() * 0.026})`;
@@ -104,7 +219,6 @@ function createEnvelopeTexture(variant: 'open' | 'secret'): THREE.CanvasTexture 
     const gold = variant === 'open' ? '#F5D38E' : '#C2DCFF';
     const goldSoft = variant === 'open' ? 'rgba(245,211,142,0.44)' : 'rgba(194,220,255,0.44)';
 
-    // 双层高定烫金边框
     ctx.strokeStyle = gold;
     ctx.lineWidth = 3;
     ctx.strokeRect(16, 16, w - 32, h - 32);
@@ -112,7 +226,6 @@ function createEnvelopeTexture(variant: 'open' | 'secret'): THREE.CanvasTexture 
     ctx.lineWidth = 1.2;
     ctx.strokeRect(26, 26, w - 52, h - 52);
 
-    // 下折袋口立体斜缝暗影与细金丝线
     ctx.strokeStyle = 'rgba(0,0,0,0.34)';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -129,7 +242,6 @@ function createEnvelopeTexture(variant: 'open' | 'secret'): THREE.CanvasTexture 
     ctx.lineTo(w - 26, h - 26);
     ctx.stroke();
 
-    // 右下侧复古邮票与完整圆形极光邮戳（避开上方三角信封盖，100% 清晰无遮挡！）
     ctx.strokeStyle = gold;
     ctx.lineWidth = 1.6;
     ctx.strokeRect(w - 86, h - 102, 46, 56);
@@ -159,7 +271,6 @@ function createEnvelopeTexture(variant: 'open' | 'secret'): THREE.CanvasTexture 
     ctx.fillText('2026.12', 0, 8);
     ctx.restore();
 
-    // 底部居中烫金标题
     ctx.fillStyle = gold;
     ctx.textAlign = 'center';
     ctx.font = '600 21px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
@@ -180,7 +291,6 @@ function createEnvelopeTexture(variant: 'open' | 'secret'): THREE.CanvasTexture 
   return tex;
 }
 
-/** 三角形信封盖专属烫金双边滚线 + 纸纹贴图（UV: x[-0.85..0.85] -> u[0..1], y[-0.58..0] -> v[0..1]）。 */
 function createEnvelopeFlapTexture(variant: 'open' | 'secret'): THREE.CanvasTexture {
   const w = 512;
   const h = 256;
@@ -203,7 +313,6 @@ function createEnvelopeFlapTexture(variant: 'open' | 'secret'): THREE.CanvasText
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    // 细腻斜纹特种纸颗粒
     const rand = createSeededRandom(variant === 'open' ? 771122 : 773344);
     for (let i = 0; i < 1200; i += 1) {
       ctx.fillStyle = `rgba(255,244,230,${0.015 + rand() * 0.03})`;
@@ -213,15 +322,12 @@ function createEnvelopeFlapTexture(variant: 'open' | 'secret'): THREE.CanvasText
     const gold = variant === 'open' ? '#F5D38E' : '#C2DCFF';
     const goldSoft = variant === 'open' ? 'rgba(245,211,142,0.48)' : 'rgba(194,220,255,0.48)';
 
-    // Canvas y=0 对应 v=1（信封盖顶边），y=h 对应 v=0（信封盖尖角）
-    // 顶部铰链微暗折痕
     const topShadow = ctx.createLinearGradient(0, 0, 0, 26);
     topShadow.addColorStop(0, 'rgba(0,0,0,0.38)');
     topShadow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = topShadow;
     ctx.fillRect(0, 0, w, 26);
 
-    // 沿三角形斜边描双层香槟金箔滚边
     ctx.strokeStyle = gold;
     ctx.lineWidth = 3.2;
     ctx.beginPath();
@@ -238,7 +344,6 @@ function createEnvelopeFlapTexture(variant: 'open' | 'secret'): THREE.CanvasText
     ctx.lineTo(w - 32, 16);
     ctx.stroke();
 
-    // 顶边细金横线 + 居中极淡星芒暗纹
     ctx.strokeStyle = goldSoft;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -258,7 +363,6 @@ function createEnvelopeFlapTexture(variant: 'open' | 'secret'): THREE.CanvasText
   return tex;
 }
 
-/** 华丽鎏金星图内衬贴图（掀开信封盖时展露奢华星轨内衬）。 */
 function createEnvelopeLiningTexture(variant: 'open' | 'secret'): THREE.CanvasTexture {
   const w = 512;
   const h = 320;
@@ -305,19 +409,27 @@ function createEnvelopeLiningTexture(variant: 'open' | 'secret'): THREE.CanvasTe
   return tex;
 }
 
-/** 构造真实不规则熔蜡轮廓 + 锯齿裂口上下两半 3D 蜡封几何体（撕开时沿锯齿裂口分离！）。 */
-function createSplitWaxSealGeometries(): {
-  upperGeo: THREE.BufferGeometry;
-  lowerGeo: THREE.BufferGeometry;
+interface FracturedWaxPiece {
+  geo: THREE.BufferGeometry;
+  dir: THREE.Vector3;
+  rotVel: THREE.Vector3;
+  floatDist: number;
+  speed: number;
+  phase: number;
+}
+
+/** 构造 16 块可无缝拼接成完整有机熔蜡印章、启封时 3D 龟裂爆裂炸开的立体多边形碎块！ */
+function createFracturedWaxGeometries(): {
+  pieces: FracturedWaxPiece[];
   fullGeo: THREE.BufferGeometry;
 } {
   const outerR = (angle: number) =>
-    0.205 +
+    0.21 +
     0.018 * Math.sin(5 * angle + 0.4) +
     0.013 * Math.cos(7 * angle - 0.8) +
     0.008 * Math.sin(11 * angle + 1.2);
 
-  const seamY = (x: number) => 0.013 * Math.sin(x * 26) + 0.007 * Math.cos(x * 44);
+  const innerR = (angle: number) => 0.102 + 0.012 * Math.sin(6 * angle + 0.7);
 
   const normalizeWaxUvs = (geo: THREE.BufferGeometry) => {
     const pos = geo.getAttribute('position') as THREE.BufferAttribute;
@@ -330,49 +442,85 @@ function createSplitWaxSealGeometries(): {
     geo.computeVertexNormals();
   };
 
-  const extrudeOpts: THREE.ExtrudeGeometryOptions = {
-    depth: 0.028,
+  const pieceExtrude: THREE.ExtrudeGeometryOptions = {
+    depth: 0.026,
     bevelEnabled: true,
-    bevelThickness: 0.012,
-    bevelSize: 0.01,
-    bevelSegments: 3,
+    bevelThickness: 0.006,
+    bevelSize: 0.004,
+    bevelSegments: 2,
   };
 
-  // 上半片（从左沿锯齿裂口走到右，再沿上半有机波浪弧回到左）
-  const upperShape = new THREE.Shape();
-  const xLeft = -outerR(Math.PI);
-  const xRight = outerR(0);
-  const seamSteps = 18;
-  upperShape.moveTo(xLeft, seamY(xLeft));
-  for (let i = 1; i <= seamSteps; i += 1) {
-    const x = THREE.MathUtils.lerp(xLeft, xRight, i / seamSteps);
-    upperShape.lineTo(x, seamY(x));
-  }
-  const arcSteps = 32;
-  for (let i = 1; i <= arcSteps; i += 1) {
-    const a = (i / arcSteps) * Math.PI;
-    const r = outerR(a);
-    upperShape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
-  }
-  upperShape.closePath();
-  const upperGeo = new THREE.ExtrudeGeometry(upperShape, extrudeOpts);
-  normalizeWaxUvs(upperGeo);
+  const rand = createSeededRandom(20271209);
+  const pieces: FracturedWaxPiece[] = [];
 
-  // 下半片（从右沿锯齿裂口走到左，再沿下半有机波浪弧回到右）
-  const lowerShape = new THREE.Shape();
-  lowerShape.moveTo(xRight, seamY(xRight));
-  for (let i = 1; i <= seamSteps; i += 1) {
-    const x = THREE.MathUtils.lerp(xRight, xLeft, i / seamSteps);
-    lowerShape.lineTo(x, seamY(x));
+  // 1. 内圈 6 块星核多边形碎片
+  const innerCount = 6;
+  for (let i = 0; i < innerCount; i += 1) {
+    const a0 = (i / innerCount) * Math.PI * 2;
+    const a1 = ((i + 1) / innerCount) * Math.PI * 2;
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    const steps = 6;
+    for (let s = 0; s <= steps; s += 1) {
+      const a = THREE.MathUtils.lerp(a0, a1, s / steps);
+      const r = innerR(a);
+      shape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, pieceExtrude);
+    normalizeWaxUvs(geo);
+
+    const midA = (a0 + a1) * 0.5;
+    pieces.push({
+      geo,
+      dir: new THREE.Vector3(
+        Math.cos(midA) * (0.7 + rand() * 0.45),
+        Math.sin(midA) * (0.7 + rand() * 0.45) + 0.35,
+        0.95 + rand() * 0.85,
+      ).normalize(),
+      rotVel: new THREE.Vector3((rand() - 0.5) * 14, (rand() - 0.5) * 14, (rand() - 0.5) * 12),
+      floatDist: 0.028 + rand() * 0.018,
+      speed: 2.3 + rand() * 1.4,
+      phase: rand() * Math.PI * 2,
+    });
   }
-  for (let i = 1; i <= arcSteps; i += 1) {
-    const a = Math.PI + (i / arcSteps) * Math.PI;
-    const r = outerR(a);
-    lowerShape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+
+  // 2. 外圈 10 块溢蜡花瓣环片（共 16 块立体碎片！）
+  const outerCount = 10;
+  for (let i = 0; i < outerCount; i += 1) {
+    const a0 = (i / outerCount) * Math.PI * 2;
+    const a1 = ((i + 1) / outerCount) * Math.PI * 2;
+    const shape = new THREE.Shape();
+    const steps = 6;
+    for (let s = 0; s <= steps; s += 1) {
+      const a = THREE.MathUtils.lerp(a0, a1, s / steps);
+      const r = innerR(a);
+      if (s === 0) shape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else shape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    for (let s = steps; s >= 0; s -= 1) {
+      const a = THREE.MathUtils.lerp(a0, a1, s / steps);
+      const r = outerR(a);
+      shape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, pieceExtrude);
+    normalizeWaxUvs(geo);
+
+    const midA = (a0 + a1) * 0.5;
+    pieces.push({
+      geo,
+      dir: new THREE.Vector3(
+        Math.cos(midA) * (1.05 + rand() * 0.55),
+        Math.sin(midA) * (1.05 + rand() * 0.55) + 0.25,
+        0.55 + rand() * 0.75,
+      ).normalize(),
+      rotVel: new THREE.Vector3((rand() - 0.5) * 16, (rand() - 0.5) * 16, (rand() - 0.5) * 14),
+      floatDist: 0.04 + rand() * 0.024,
+      speed: 2.7 + rand() * 1.7,
+      phase: rand() * Math.PI * 2,
+    });
   }
-  lowerShape.closePath();
-  const lowerGeo = new THREE.ExtrudeGeometry(lowerShape, extrudeOpts);
-  normalizeWaxUvs(lowerGeo);
 
   // 完整单片（用于 3D 回信封盖章）
   const fullShape = new THREE.Shape();
@@ -383,13 +531,18 @@ function createSplitWaxSealGeometries(): {
     else fullShape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
   }
   fullShape.closePath();
-  const fullGeo = new THREE.ExtrudeGeometry(fullShape, extrudeOpts);
+  const fullGeo = new THREE.ExtrudeGeometry(fullShape, {
+    depth: 0.028,
+    bevelEnabled: true,
+    bevelThickness: 0.011,
+    bevelSize: 0.009,
+    bevelSegments: 3,
+  });
   normalizeWaxUvs(fullGeo);
 
-  return { upperGeo, lowerGeo, fullGeo };
+  return { pieces, fullGeo };
 }
 
-/** 512×512 手工浮雕火漆蜡封颜色贴图 + 凹凸浮雕 BumpMap（无刺眼过曝，半哑光温润熔蜡质感）。 */
 function createWaxSealTextures(variant: 'open' | 'secret'): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
@@ -409,7 +562,6 @@ function createWaxSealTextures(variant: 'open' | 'secret'): {
   const cy = size / 2;
 
   if (cCtx && bCtx) {
-    // 1. 熔蜡基底与微翘溢边深浅渐变
     const waxGrad = cCtx.createRadialGradient(cx - 24, cy - 28, 22, cx, cy, 240);
     if (variant === 'open') {
       waxGrad.addColorStop(0, '#B0233F');
@@ -427,7 +579,6 @@ function createWaxSealTextures(variant: 'open' | 'secret'): {
     cCtx.fillStyle = waxGrad;
     cCtx.fillRect(0, 0, size, size);
 
-    // 凹凸高度图基底：外圈溢蜡高、内圈印章凹槽低
     const bumpGrad = bCtx.createRadialGradient(cx, cy, 10, cx, cy, 240);
     bumpGrad.addColorStop(0, '#888888');
     bumpGrad.addColorStop(0.62, '#6A6A6A');
@@ -437,8 +588,7 @@ function createWaxSealTextures(variant: 'open' | 'secret'): {
     bCtx.fillStyle = bumpGrad;
     bCtx.fillRect(0, 0, size, size);
 
-    // 2. 内圈浮雕压印环 + 珠边点纹（古铜金描金做旧感）
-    const reliefColor = variant === 'open' ? 'rgba(232, 188, 114, 0.72)' : 'rgba(198, 222, 255, 0.76)';
+    const reliefColor = variant === 'open' ? 'rgba(232, 188, 114, 0.74)' : 'rgba(198, 222, 255, 0.78)';
     const reliefSoft = variant === 'open' ? 'rgba(232, 188, 114, 0.36)' : 'rgba(198, 222, 255, 0.38)';
 
     const drawRelief = (ctx: CanvasRenderingContext2D, stroke: string, fill: string) => {
@@ -447,13 +597,11 @@ function createWaxSealTextures(variant: 'open' | 'secret'): {
       ctx.strokeStyle = stroke;
       ctx.fillStyle = fill;
 
-      // 浮雕外环
       ctx.lineWidth = 10;
       ctx.beginPath();
       ctx.arc(0, 0, 154, 0, Math.PI * 2);
       ctx.stroke();
 
-      // 24 颗古典细珠环
       for (let i = 0; i < 24; i += 1) {
         const a = (i / 24) * Math.PI * 2;
         ctx.beginPath();
@@ -461,7 +609,6 @@ function createWaxSealTextures(variant: 'open' | 'secret'): {
         ctx.fill();
       }
 
-      // 中心精致浮雕八芒冬日星花纹
       ctx.lineWidth = 7;
       for (let i = 0; i < 8; i += 1) {
         const a = (i / 8) * Math.PI * 2;
@@ -471,13 +618,11 @@ function createWaxSealTextures(variant: 'open' | 'secret'): {
         ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
         ctx.stroke();
 
-        // 末端花瓣小菱形
         ctx.beginPath();
         ctx.arc(Math.cos(a) * (len + 8), Math.sin(a) * (len + 8), i % 2 === 0 ? 6 : 4, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // 中心实心小花蕊
       ctx.beginPath();
       ctx.arc(0, 0, 18, 0, Math.PI * 2);
       ctx.fill();
@@ -487,7 +632,6 @@ function createWaxSealTextures(variant: 'open' | 'secret'): {
     drawRelief(cCtx, reliefColor, reliefColor);
     drawRelief(bCtx, '#FFFFFF', '#FFFFFF');
 
-    // 轻微手工蜡面颗粒质感
     const rand = createSeededRandom(variant === 'open' ? 51201 : 51202);
     for (let i = 0; i < 900; i += 1) {
       cCtx.fillStyle = reliefSoft;
@@ -508,7 +652,387 @@ function createWaxSealTextures(variant: 'open' | 'secret'): {
 }
 
 /* ------------------------------------------------------------------ */
-/* 1. 混元精雕高模邮筒 + 发光星环冲击波 + 柔软起伏星光雪丘                 */
+/* 1. 3,600 粒针尖微星极光星辉拱门（Starlight Portal Arch）               */
+/* ------------------------------------------------------------------ */
+
+const PORTAL_PARTICLE_COUNT = 3600;
+
+function StarlightPortalArch3D({
+  elapsedRef,
+}: {
+  elapsedRef: React.MutableRefObject<number>;
+}) {
+  const pointsRef = useRef<THREE.Points>(null);
+  const keystoneRef = useRef<THREE.Sprite>(null);
+  const innerArcRingRef = useRef<THREE.Mesh>(null);
+  const outerArcRingRef = useRef<THREE.Mesh>(null);
+
+  const pinpointTex = useMemo(createPinpointStarTexture, []);
+  const haloTex = useMemo(createLuxuryStarHaloTexture, []);
+
+  const { portalGeo, portalMat } = useMemo(() => {
+    const rand = createSeededRandom(20261225);
+    const positions = new Float32Array(PORTAL_PARTICLE_COUNT * 3);
+    const colors = new Float32Array(PORTAL_PARTICLE_COUNT * 3);
+    const sizes = new Float32Array(PORTAL_PARTICLE_COUNT);
+    const phases = new Float32Array(PORTAL_PARTICLE_COUNT);
+    const heights = new Float32Array(PORTAL_PARTICLE_COUNT);
+
+    const cGold = new THREE.Color('#FFE6A2');
+    const cRose = new THREE.Color('#FFB2DF');
+    const cIce = new THREE.Color('#A8E2FF');
+    const cWhite = new THREE.Color('#FFFBF0');
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < PORTAL_PARTICLE_COUNT; i += 1) {
+      let x = 0;
+      let y = 0;
+      let z = 0;
+      let hNorm = 0;
+
+      if (i < 2200) {
+        // 主极光星辉尖拱（左右双螺旋粒子柱在 7.4m 高度汇合于北极星穹顶）
+        const side = i % 2 === 0 ? -1 : 1;
+        const u = rand(); // 0=底座 -> 1=拱顶
+        hNorm = u;
+        const archWidth = 2.95 * Math.pow(Math.cos(u * Math.PI * 0.5), 0.78);
+        const spiralA = u * Math.PI * 8 + (i % 7) * 0.9;
+        const tubeR = THREE.MathUtils.lerp(0.32, 0.14, u) * Math.sqrt(rand());
+        x = side * archWidth + Math.cos(spiralA) * tubeR;
+        y = u * 7.45 + (rand() - 0.5) * 0.14;
+        z = Math.sin(spiralA) * tubeR - (1 - u) * 0.25;
+
+        tmp.lerpColors(cGold, cRose, u * 0.65);
+        if (rand() > 0.72) tmp.lerp(cWhite, 0.55);
+      } else if (i < 3050) {
+        // 外圈极光星尘光环拱弧
+        const side = i % 2 === 0 ? -1 : 1;
+        const u = rand();
+        hNorm = u;
+        const archWidth = 3.85 * Math.pow(Math.cos(u * Math.PI * 0.5), 0.72);
+        const scatter = (rand() - 0.5) * 0.42;
+        x = side * archWidth + scatter;
+        y = u * 8.35 + (rand() - 0.5) * 0.22;
+        z = -0.55 + (rand() - 0.5) * 0.48;
+
+        tmp.lerpColors(cIce, cRose, u * 0.7);
+      } else {
+        // 拱门穹顶星轨光轮 + 门扉内漂浮星幕
+        const a = rand() * Math.PI * 2;
+        const isCrown = i < 3380;
+        const r = isCrown ? 1.08 + (rand() - 0.5) * 0.16 : rand() * 2.55;
+        x = Math.cos(a) * r;
+        y = isCrown ? 5.95 + Math.sin(a) * r : 0.4 + rand() * 6.4;
+        z = isCrown ? -0.15 + (rand() - 0.5) * 0.2 : -0.35 + (rand() - 0.5) * 0.6;
+        hNorm = clamp01(y / 7.8);
+
+        tmp.lerpColors(cGold, cIce, rand() * 0.55);
+      }
+
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+
+      colors[i * 3] = tmp.r;
+      colors[i * 3 + 1] = tmp.g;
+      colors[i * 3 + 2] = tmp.b;
+
+      sizes[i] = 10 + Math.pow(rand(), 2.2) * 26;
+      phases[i] = rand() * Math.PI * 2;
+      heights[i] = hNorm;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+    geo.setAttribute('aHeight', new THREE.BufferAttribute(heights, 1));
+
+    const mat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uReveal: { value: 1 },
+        uPulse: { value: 0 },
+        uMap: { value: pinpointTex },
+      },
+      vertexShader: /* glsl */ `
+        attribute float aSize;
+        attribute float aPhase;
+        attribute float aHeight;
+        varying vec3 vColor;
+        varying float vAlpha;
+        uniform float uTime;
+        uniform float uReveal;
+        uniform float uPulse;
+
+        void main() {
+          vColor = color;
+          vec3 p = position;
+          float drift = sin(uTime * 0.9 + aPhase) * 0.055;
+          p.x += drift;
+          p.y += cos(uTime * 0.75 + aPhase) * 0.04;
+
+          float revealMask = smoothstep(aHeight - 0.06, aHeight + 0.12, uReveal);
+          float twinkle = 0.55 + 0.45 * sin(uTime * 2.6 + aPhase * 3.1);
+          vAlpha = revealMask * twinkle * (0.78 + uPulse * 0.48);
+
+          vec4 mvPos = modelViewMatrix * vec4(p, 1.0);
+          gl_Position = projectionMatrix * mvPos;
+          gl_PointSize = clamp(aSize * (1.0 + uPulse * 0.28) * (7.5 / max(1.0, -mvPos.z)), 1.5, 22.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D uMap;
+        varying vec3 vColor;
+        varying float vAlpha;
+
+        void main() {
+          vec4 tex = texture2D(uMap, gl_PointCoord);
+          float a = tex.a * vAlpha;
+          if (a < 0.015) discard;
+          gl_FragColor = vec4(vColor * 1.48, a);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      vertexColors: true,
+      toneMapped: false,
+    });
+
+    return { portalGeo: geo, portalMat: mat };
+  }, [pinpointTex]);
+
+  useEffect(() => {
+    return () => {
+      pinpointTex.dispose();
+      haloTex.dispose();
+      portalGeo.dispose();
+      portalMat.dispose();
+    };
+  }, [pinpointTex, haloTex, portalGeo, portalMat]);
+
+  useFrame((state) => {
+    const t = elapsedRef.current;
+    const ct = state.clock.elapsedTime;
+    const mood = usePostboxTheaterStore.getState().mood;
+
+    // 开场 0.0–1.35s 门扉自下而上逐层点燃
+    const reveal = easeOutCubic(clamp01(t / 1.38));
+    const impactAge = t - INTRO_IMPACT_T;
+    const impactPulse = impactAge >= 0 && impactAge < 1.6 ? Math.exp(-impactAge * 2.5) : 0;
+    const warmBoost = mood === 'warm_glow' ? 0.35 : 0;
+
+    portalMat.uniforms.uTime.value = ct;
+    portalMat.uniforms.uReveal.value = reveal * 1.15;
+    portalMat.uniforms.uPulse.value = impactPulse + warmBoost;
+
+    if (keystoneRef.current) {
+      const kScale = (1.1 + impactPulse * 1.9 + Math.sin(ct * 2.1) * 0.14) * clamp01((t - 0.65) / 0.65);
+      keystoneRef.current.scale.set(kScale, kScale, 1);
+      keystoneRef.current.visible = kScale > 0.04;
+    }
+
+    if (innerArcRingRef.current) {
+      innerArcRingRef.current.rotation.z = ct * 0.16;
+    }
+    if (outerArcRingRef.current) {
+      outerArcRingRef.current.rotation.z = -ct * 0.11;
+    }
+  });
+
+  return (
+    <group position={[0, GROUND_Y, -3.75]}>
+      <points ref={pointsRef} geometry={portalGeo} material={portalMat} frustumCulled={false} />
+
+      {/* 穹顶精致极细星盘双环（与极光拱门浑然一体） */}
+      <mesh ref={innerArcRingRef} position={[0, 5.95, -0.15]}>
+        <ringGeometry args={[1.04, 1.075, 72]} />
+        <meshBasicMaterial
+          color={new THREE.Color('#FFE4A0').multiplyScalar(1.35)}
+          transparent
+          opacity={0.44}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh ref={outerArcRingRef} position={[0, 5.95, -0.22]}>
+        <ringGeometry args={[1.38, 1.405, 72]} />
+        <meshBasicMaterial
+          color={new THREE.Color('#B4DCFF').multiplyScalar(1.3)}
+          transparent
+          opacity={0.3}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+
+      {/* 拱门穹顶北极星核心光晕 */}
+      <sprite ref={keystoneRef} position={[0, 7.35, -0.05]} visible={false}>
+        <spriteMaterial
+          map={haloTex}
+          color="#FFF2C8"
+          transparent
+          opacity={0.85}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </sprite>
+    </group>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 2. 48 枚高空银河折纸星鸽与微缩鎏金信笺群（Aurora Mail Stream）          */
+/* ------------------------------------------------------------------ */
+
+const SKY_PLANE_COUNT = 30;
+const SKY_LETTER_COUNT = 18;
+
+function AuroraMailStream3D() {
+  const planesRef = useRef<THREE.InstancedMesh>(null);
+  const lettersRef = useRef<THREE.InstancedMesh>(null);
+
+  const planeGeo = useMemo(createOrigamiPlaneGeometry, []);
+  const letterGeo = useMemo(() => new THREE.BoxGeometry(0.28, 0.18, 0.015), []);
+
+  const planeMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FFF2CA').multiplyScalar(1.32),
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const letterMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FFD0E8').multiplyScalar(1.25),
+        transparent: true,
+        opacity: 0.64,
+        toneMapped: false,
+      }),
+    [],
+  );
+
+  const planeSeeds = useMemo(() => {
+    const rand = createSeededRandom(303030);
+    return Array.from({ length: SKY_PLANE_COUNT }, () => ({
+      phase: rand(),
+      speed: 0.022 + rand() * 0.024,
+      yOffset: (rand() - 0.5) * 3.4,
+      zBase: -8.5 - rand() * 9.0,
+      scale: 0.22 + rand() * 0.24,
+      bobFreq: 0.9 + rand() * 1.1,
+      bobAmp: 0.16 + rand() * 0.26,
+    }));
+  }, []);
+
+  const letterSeeds = useMemo(() => {
+    const rand = createSeededRandom(404040);
+    return Array.from({ length: SKY_LETTER_COUNT }, () => ({
+      phase: rand(),
+      speed: 0.016 + rand() * 0.018,
+      yOffset: (rand() - 0.5) * 3.0,
+      zBase: -7.5 - rand() * 8.5,
+      scale: 0.72 + rand() * 0.55,
+      spinX: (rand() - 0.5) * 0.7,
+      spinY: 0.5 + rand() * 0.8,
+      bobPhase: rand() * Math.PI * 2,
+    }));
+  }, []);
+
+  const dummy = useMemo(() => new THREE.Object3D(), []);
+  const pCur = useMemo(() => new THREE.Vector3(), []);
+  const pNext = useMemo(() => new THREE.Vector3(), []);
+
+  useEffect(() => {
+    return () => {
+      planeGeo.dispose();
+      letterGeo.dispose();
+      planeMat.dispose();
+      letterMat.dispose();
+    };
+  }, [planeGeo, letterGeo, planeMat, letterMat]);
+
+  const evalRiverPoint = (u: number, yOff: number, zBase: number, out: THREE.Vector3) => {
+    const x = THREE.MathUtils.lerp(-14.5, 14.5, u);
+    const arc = Math.sin(u * Math.PI) * 2.55;
+    const y = 3.2 + arc + yOff + Math.sin(u * Math.PI * 2) * 0.45;
+    const z = zBase - Math.sin(u * Math.PI) * 2.6;
+    return out.set(x, y, z);
+  };
+
+  useFrame((state) => {
+    const t = state.clock.elapsedTime;
+
+    if (planesRef.current) {
+      for (let i = 0; i < SKY_PLANE_COUNT; i += 1) {
+        const s = planeSeeds[i];
+        const u = (t * s.speed + s.phase) % 1;
+        evalRiverPoint(u, s.yOffset + Math.sin(t * s.bobFreq + s.phase * 10) * s.bobAmp, s.zBase, pCur);
+        evalRiverPoint(Math.min(0.999, u + 0.012), s.yOffset, s.zBase, pNext);
+
+        const edgeFade = Math.sin(u * Math.PI);
+        dummy.position.copy(pCur);
+        dummy.lookAt(pNext);
+        dummy.rotateZ(Math.sin(t * 1.6 + i) * 0.25);
+        dummy.scale.setScalar(Math.max(0.001, s.scale * Math.min(1, edgeFade * 2.5)));
+        dummy.updateMatrix();
+        planesRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      planesRef.current.instanceMatrix.needsUpdate = true;
+    }
+
+    if (lettersRef.current) {
+      for (let i = 0; i < SKY_LETTER_COUNT; i += 1) {
+        const s = letterSeeds[i];
+        const u = (t * s.speed + s.phase) % 1;
+        evalRiverPoint(u, s.yOffset + Math.cos(t * 0.8 + s.bobPhase) * 0.35, s.zBase, pCur);
+
+        const edgeFade = Math.sin(u * Math.PI);
+        dummy.position.copy(pCur);
+        dummy.rotation.set(
+          Math.sin(t * 0.9 + s.bobPhase) * 0.35 + s.spinX,
+          t * s.spinY + s.bobPhase,
+          Math.cos(t * 0.7 + s.bobPhase) * 0.28,
+        );
+        dummy.scale.setScalar(Math.max(0.001, s.scale * Math.min(1, edgeFade * 2.4)));
+        dummy.updateMatrix();
+        lettersRef.current.setMatrixAt(i, dummy.matrix);
+      }
+      lettersRef.current.instanceMatrix.needsUpdate = true;
+    }
+  });
+
+  return (
+    <group>
+      <instancedMesh
+        ref={planesRef}
+        args={[planeGeo, planeMat, SKY_PLANE_COUNT]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={lettersRef}
+        args={[letterGeo, letterMat, SKY_LETTER_COUNT]}
+        frustumCulled={false}
+      />
+    </group>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 3. 混元精雕高模邮筒 + 无界星镜冰面 + 双层反向旋转鎏金星盘环             */
 /* ------------------------------------------------------------------ */
 
 function FallbackSculptedPostbox() {
@@ -540,32 +1064,21 @@ function SculptedPostboxHero3D({
   const groupRef = useRef<THREE.Group>(null);
   const slotLightRef = useRef<THREE.PointLight>(null);
   const haloRef = useRef<THREE.Sprite>(null);
+  const astrolabeInnerRef = useRef<THREE.Group>(null);
+  const astrolabeOuterRef = useRef<THREE.Group>(null);
   const impactRing1Ref = useRef<THREE.Mesh>(null);
   const impactRing2Ref = useRef<THREE.Mesh>(null);
   const impactRing1MatRef = useRef<THREE.MeshBasicMaterial>(null);
   const impactRing2MatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const impactFlareRef = useRef<THREE.Sprite>(null);
 
   const haloTex = useMemo(createLuxuryStarHaloTexture, []);
+  const mirrorTex = useMemo(createMirrorHorizonTexture, []);
+  const flareTex = useMemo(createAnamorphicFlareTexture, []);
+
   const deliverAgeRef = useRef(-1);
   const lastReplyRef = useRef(replyDeliverToken);
-
-  // 柔和起伏的微光雪丘地面（替代硬平圆盘！）
-  const snowHillGeo = useMemo(() => {
-    const g = new THREE.CircleGeometry(7.2, 48, 0, Math.PI * 2);
-    g.rotateX(-Math.PI / 2);
-    const pos = g.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i += 1) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const r = Math.hypot(x, z);
-      const mound = Math.exp(-r * r * 0.14) * 0.24;
-      const undulate = (Math.sin(x * 0.75) * Math.cos(z * 0.65)) * 0.08 * clamp01(r / 2.2);
-      const edgeDrop = -Math.pow(clamp01(r / 7.2), 2.4) * 0.65;
-      pos.setY(i, mound + undulate + edgeDrop);
-    }
-    g.computeVertexNormals();
-    return g;
-  }, []);
+  const introShakeFiredRef = useRef(false);
 
   const groundPoolTex = useMemo(() => {
     const canvas = document.createElement('canvas');
@@ -574,8 +1087,8 @@ function SculptedPostboxHero3D({
     const ctx = canvas.getContext('2d');
     if (ctx) {
       const g = ctx.createRadialGradient(128, 128, 8, 128, 128, 124);
-      g.addColorStop(0, 'rgba(255, 214, 146, 0.45)');
-      g.addColorStop(0.45, 'rgba(255, 148, 206, 0.16)');
+      g.addColorStop(0, 'rgba(255, 218, 148, 0.52)');
+      g.addColorStop(0.42, 'rgba(255, 148, 206, 0.18)');
       g.addColorStop(1, 'rgba(255, 148, 206, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 256, 256);
@@ -585,19 +1098,31 @@ function SculptedPostboxHero3D({
     return tex;
   }, []);
 
+  const astrolabeTicks = useMemo(
+    () => Array.from({ length: 12 }, (_, i) => (i / 12) * Math.PI * 2),
+    [],
+  );
+
   useEffect(() => {
     return () => {
       haloTex.dispose();
-      snowHillGeo.dispose();
+      mirrorTex.dispose();
+      flareTex.dispose();
       groundPoolTex.dispose();
     };
-  }, [haloTex, snowHillGeo, groundPoolTex]);
+  }, [haloTex, mirrorTex, flareTex, groundPoolTex]);
 
   useFrame((state, delta) => {
     const safeDt = Math.min(delta, 0.05);
     const t = elapsedRef.current;
     const ct = state.clock.elapsedTime;
-    const mood = usePostboxTheaterStore.getState().mood;
+    const store = usePostboxTheaterStore.getState();
+
+    if (t < 0.2) introShakeFiredRef.current = false;
+    if (!introShakeFiredRef.current && t >= INTRO_IMPACT_T) {
+      introShakeFiredRef.current = true;
+      store.triggerCameraShake(0.085);
+    }
 
     if (replyDeliverToken !== lastReplyRef.current) {
       lastReplyRef.current = replyDeliverToken;
@@ -608,87 +1133,186 @@ function SculptedPostboxHero3D({
       if (deliverAgeRef.current > 3.4) deliverAgeRef.current = -1;
     }
 
-    // 流星信使撞击邮筒（0.92s）或回信三段动画入箱（2.02s）时的震撼闪光与雪地金环涟漪
     const introImpactAge = t - INTRO_IMPACT_T;
     const deliverImpactAge = deliverAgeRef.current - 2.02;
     const activeAge =
-      deliverImpactAge >= 0 && deliverImpactAge < 1.3
+      deliverImpactAge >= 0 && deliverImpactAge < 1.5
         ? deliverImpactAge
-        : introImpactAge >= 0 && introImpactAge < 1.4
+        : introImpactAge >= 0 && introImpactAge < 1.6
           ? introImpactAge
           : -1;
 
-    const flare = activeAge >= 0 ? Math.exp(-activeAge * 3.8) : 0;
-    const warmMood = mood === 'warm_glow' ? 1 : 0;
+    const flare = activeAge >= 0 ? Math.exp(-activeAge * 3.4) : 0;
+    const warmMood = store.mood === 'warm_glow' ? 1 : 0;
+
+    if (astrolabeInnerRef.current) {
+      astrolabeInnerRef.current.rotation.y = ct * 0.24 + flare * 0.35;
+    }
+    if (astrolabeOuterRef.current) {
+      astrolabeOuterRef.current.rotation.y = -ct * 0.14 - flare * 0.22;
+    }
 
     if (groupRef.current) {
-      const bounce = activeAge >= 0 && activeAge < 0.45 ? Math.sin(activeAge * 36) * 0.025 * flare : 0;
+      const bounce = activeAge >= 0 && activeAge < 0.45 ? Math.sin(activeAge * 38) * 0.025 * flare : 0;
       groupRef.current.rotation.z = bounce;
     }
     if (slotLightRef.current) {
-      slotLightRef.current.intensity = 3.2 + flare * 9.5 + warmMood * 2.8 + Math.sin(ct * 2.3) * 0.3;
+      slotLightRef.current.intensity = 3.4 + flare * 11.5 + warmMood * 2.8 + Math.sin(ct * 2.3) * 0.3;
     }
     if (haloRef.current) {
-      const s = 1.25 + flare * 2.2 + warmMood * 0.45 + Math.sin(ct * 2.4) * 0.1;
+      const s = 1.3 + flare * 2.5 + warmMood * 0.45 + Math.sin(ct * 2.4) * 0.1;
       haloRef.current.scale.set(s, s, 1);
     }
 
-    // 双圈雪地暖金冲击光环
+    // 撞击瞬间电影横向变形眩光（Anamorphic Flare）
+    if (impactFlareRef.current) {
+      const showFlare = activeAge >= 0 && activeAge < 0.75;
+      impactFlareRef.current.visible = showFlare;
+      if (showFlare) {
+        const fp = activeAge / 0.75;
+        const env = Math.sin(fp * Math.PI) * Math.exp(-fp * 1.4);
+        impactFlareRef.current.scale.set(7.8 * (0.45 + fp * 0.9), 0.72 * (1 - fp * 0.35), 1);
+        (impactFlareRef.current.material as THREE.SpriteMaterial).opacity = env * 0.95;
+      }
+    }
+
+    // 双圈星盘冲击光环
     if (impactRing1Ref.current && impactRing1MatRef.current) {
-      const p = clamp01(activeAge / 1.15);
+      const p = clamp01(activeAge / 1.3);
       const show = activeAge >= 0 && p < 1;
       impactRing1Ref.current.visible = show;
       if (show) {
-        impactRing1Ref.current.scale.setScalar(0.55 + easeOutCubic(p) * 4.2);
-        impactRing1MatRef.current.opacity = (1 - easeOutCubic(p)) * 0.78;
+        impactRing1Ref.current.scale.setScalar(0.6 + easeOutCubic(p) * 5.6);
+        impactRing1MatRef.current.opacity = (1 - easeOutCubic(p)) * 0.82;
       }
     }
     if (impactRing2Ref.current && impactRing2MatRef.current) {
-      const p = clamp01((activeAge - 0.14) / 1.15);
-      const show = activeAge >= 0.14 && p < 1;
+      const p = clamp01((activeAge - 0.16) / 1.3);
+      const show = activeAge >= 0.16 && p < 1;
       impactRing2Ref.current.visible = show;
       if (show) {
-        impactRing2Ref.current.scale.setScalar(0.55 + easeOutCubic(p) * 5.2);
-        impactRing2MatRef.current.opacity = (1 - easeOutCubic(p)) * 0.56;
+        impactRing2Ref.current.scale.setScalar(0.6 + easeOutCubic(p) * 6.8);
+        impactRing2MatRef.current.opacity = (1 - easeOutCubic(p)) * 0.58;
       }
     }
   });
 
   return (
     <group>
-      {/* 起伏雪丘地面 + 柔和径向暖金反光晕 */}
-      <mesh position={[0, GROUND_Y - 0.16, -1.8]} geometry={snowHillGeo}>
-        <meshStandardMaterial
-          color="#1E2846"
-          emissive="#101834"
-          emissiveIntensity={0.42}
-          roughness={0.82}
-          metalness={0.08}
+      {/* 无界星镜冰面（零圆盘硬边，自然消融进雪山夜雾！） */}
+      <mesh position={[0, GROUND_Y - 0.03, -2.1]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[28, 28]} />
+        <meshBasicMaterial
+          map={mirrorTex}
+          transparent
+          opacity={0.92}
+          depthWrite={false}
         />
       </mesh>
-      <mesh position={[POSTBOX_POS.x, GROUND_Y + 0.06, POSTBOX_POS.z]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[5.4, 5.4]} />
+
+      {/* 邮筒正下方柔和暖金极光倒影晕 */}
+      <mesh position={[POSTBOX_POS.x, GROUND_Y + 0.015, POSTBOX_POS.z]} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[6.4, 6.4]} />
         <meshBasicMaterial
           map={groundPoolTex}
           transparent
-          opacity={0.82}
+          opacity={0.86}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
         />
       </mesh>
 
+      {/* 双层反向旋转鎏金星盘环（围绕邮筒底座） */}
+      <group position={[POSTBOX_POS.x, GROUND_Y + 0.025, POSTBOX_POS.z]}>
+        <group ref={astrolabeInnerRef}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[1.36, 1.405, 72]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#FFE4A2').multiplyScalar(1.35)}
+              transparent
+              opacity={0.56}
+              blending={THREE.AdditiveBlending}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          <mesh rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[1.18, 1.195, 72]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#FFB8DE').multiplyScalar(1.25)}
+              transparent
+              opacity={0.34}
+              blending={THREE.AdditiveBlending}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          {astrolabeTicks.map((a, idx) => (
+            <mesh
+              key={`inner-tick-${idx}`}
+              position={[Math.cos(a) * 1.48, 0.005, Math.sin(a) * 1.48]}
+              rotation={[-Math.PI / 2, 0, -a]}
+            >
+              <planeGeometry args={[idx % 3 === 0 ? 0.16 : 0.08, 0.018]} />
+              <meshBasicMaterial
+                color={new THREE.Color('#FFE8AE').multiplyScalar(1.4)}
+                transparent
+                opacity={idx % 3 === 0 ? 0.72 : 0.42}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                toneMapped={false}
+              />
+            </mesh>
+          ))}
+        </group>
+
+        <group ref={astrolabeOuterRef}>
+          <mesh rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[2.32, 2.355, 96]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#A8DCFF').multiplyScalar(1.25)}
+              transparent
+              opacity={0.38}
+              blending={THREE.AdditiveBlending}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          {[0, Math.PI * 0.5, Math.PI, Math.PI * 1.5].map((a, idx) => (
+            <mesh
+              key={`outer-cardinal-${idx}`}
+              position={[Math.cos(a) * 2.34, 0.01, Math.sin(a) * 2.34]}
+              rotation={[0, a, Math.PI / 4]}
+            >
+              <octahedronGeometry args={[0.04, 0]} />
+              <meshBasicMaterial
+                color={new THREE.Color('#FFF3C6').multiplyScalar(1.55)}
+                transparent
+                opacity={0.78}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                toneMapped={false}
+              />
+            </mesh>
+          ))}
+        </group>
+      </group>
+
       {/* 撞击扩散双金环 */}
       <mesh
         ref={impactRing1Ref}
-        position={[POSTBOX_POS.x, GROUND_Y + 0.08, POSTBOX_POS.z]}
+        position={[POSTBOX_POS.x, GROUND_Y + 0.04, POSTBOX_POS.z]}
         rotation={[-Math.PI / 2, 0, 0]}
         visible={false}
       >
         <ringGeometry args={[0.92, 1.0, 64]} />
         <meshBasicMaterial
           ref={impactRing1MatRef}
-          color={new THREE.Color('#FFE49C').multiplyScalar(1.6)}
+          color={new THREE.Color('#FFE49C').multiplyScalar(1.65)}
           transparent
           opacity={0}
           blending={THREE.AdditiveBlending}
@@ -699,7 +1323,7 @@ function SculptedPostboxHero3D({
       </mesh>
       <mesh
         ref={impactRing2Ref}
-        position={[POSTBOX_POS.x, GROUND_Y + 0.08, POSTBOX_POS.z]}
+        position={[POSTBOX_POS.x, GROUND_Y + 0.04, POSTBOX_POS.z]}
         rotation={[-Math.PI / 2, 0, 0]}
         visible={false}
       >
@@ -716,7 +1340,7 @@ function SculptedPostboxHero3D({
         />
       </mesh>
 
-      {/* 混元 3D Pro 精雕高模邮筒（正面朝向镜头 + 暖金信缝微光） */}
+      {/* 混元 3D Pro 精雕高模邮筒（正面朝向镜头 + 暖金信缝微光 + 横向眩光） */}
       <group ref={groupRef} position={POSTBOX_POS} rotation={[0, 0.14, 0]}>
         <ModelSlot id="postbox" scale={1.82} fallback={<FallbackSculptedPostbox />} />
 
@@ -725,7 +1349,18 @@ function SculptedPostboxHero3D({
             map={haloTex}
             color="#FFE29E"
             transparent
-            opacity={0.72}
+            opacity={0.74}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </sprite>
+        <sprite ref={impactFlareRef} position={[0, 1.65, 0.65]} visible={false}>
+          <spriteMaterial
+            map={flareTex}
+            color="#FFF5D6"
+            transparent
+            opacity={0}
             blending={THREE.AdditiveBlending}
             depthWrite={false}
             toneMapped={false}
@@ -735,7 +1370,7 @@ function SculptedPostboxHero3D({
           ref={slotLightRef}
           position={[0, 1.55, 0.85]}
           color="#FFD98E"
-          intensity={3.5}
+          intensity={3.6}
           distance={12}
           decay={2}
         />
@@ -745,10 +1380,12 @@ function SculptedPostboxHero3D({
 }
 
 /* ------------------------------------------------------------------ */
-/* 2. 开场 0.0–0.95s 极光流星折纸信使俯冲 + 0.95–2.6s 螺旋金带托信升空   */
+/* 4. 开场 4.2s 极光圣柱贯顶 + 流星折纸信使俯冲 + 螺旋金带托信升空          */
 /* ------------------------------------------------------------------ */
 
 function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObject<number> }) {
+  const beamRef = useRef<THREE.Mesh>(null);
+  const beamCoreRef = useRef<THREE.Mesh>(null);
   const dartRef = useRef<THREE.Group>(null);
   const trailRef = useRef<THREE.Points>(null);
   const spiralRibbonRef = useRef<THREE.Mesh>(null);
@@ -757,7 +1394,7 @@ function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObje
   const planeGeo = useMemo(createOrigamiPlaneGeometry, []);
   const pinpointTex = useMemo(createPinpointStarTexture, []);
 
-  const TRAIL_LEN = 55;
+  const TRAIL_LEN = 60;
   const trailGeo = useMemo(() => {
     const pos = new Float32Array(TRAIL_LEN * 3);
     pos.fill(-999);
@@ -767,20 +1404,20 @@ function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObje
   }, []);
   const trailPts = useRef<Array<[number, number, number]>>([]);
 
-  // 从邮筒口向上舒展的细锐螺旋金丝托信光带
+  // 螺旋升腾托信金丝光带
   const { spiralGeo, totalSpiralIndices } = useMemo(() => {
     const pts: THREE.Vector3[] = [];
-    const steps = 160;
+    const steps = 180;
     for (let i = 0; i <= steps; i += 1) {
       const u = i / steps;
-      const a = u * Math.PI * 3.8;
-      const r = THREE.MathUtils.lerp(0.12, 1.35, Math.sin(u * Math.PI * 0.85));
-      const y = MAIL_SLOT_WORLD.y + u * 2.55;
-      const z = THREE.MathUtils.lerp(MAIL_SLOT_WORLD.z, 1.25, easeInOutCubic(u));
+      const a = u * Math.PI * 4.4;
+      const r = THREE.MathUtils.lerp(0.14, 1.48, Math.sin(u * Math.PI * 0.85));
+      const y = MAIL_SLOT_WORLD.y + u * 2.75;
+      const z = THREE.MathUtils.lerp(MAIL_SLOT_WORLD.z, 1.35, easeInOutCubic(u));
       pts.push(new THREE.Vector3(Math.cos(a) * r, y, z + Math.sin(a) * r * 0.35));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
-    const tube = new THREE.TubeGeometry(curve, 180, 0.018, 6, false);
+    const tube = new THREE.TubeGeometry(curve, 190, 0.018, 6, false);
     return { spiralGeo: tube, totalSpiralIndices: tube.index ? tube.index.count : 0 };
   }, []);
 
@@ -798,36 +1435,54 @@ function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObje
 
   const evalDivePos = (u: number, out: THREE.Vector3) => {
     const s = easeInOutCubic(u);
-    const x = THREE.MathUtils.lerp(5.8, MAIL_SLOT_WORLD.x, s) + Math.sin(u * Math.PI) * 1.1;
-    const y = THREE.MathUtils.lerp(6.8, MAIL_SLOT_WORLD.y, Math.pow(s, 1.1)) + Math.sin(u * Math.PI) * 0.45;
-    const z = THREE.MathUtils.lerp(-9.5, MAIL_SLOT_WORLD.z, s);
+    const x = THREE.MathUtils.lerp(5.2, MAIL_SLOT_WORLD.x, s) + Math.sin(u * Math.PI * 1.5) * 1.15;
+    const y = THREE.MathUtils.lerp(7.8, MAIL_SLOT_WORLD.y, Math.pow(s, 1.12)) + Math.sin(u * Math.PI) * 0.4;
+    const z = THREE.MathUtils.lerp(-10.2, MAIL_SLOT_WORLD.z, s);
     return out.set(x, y, z);
   };
 
   useFrame(() => {
     const t = elapsedRef.current;
 
-    // 0.0–0.92s：发光流星折纸信使自苍穹俯冲扎入邮筒
     if (t < 0.04) {
       trailPts.current = [];
     }
-    const diving = t >= 0 && t <= INTRO_IMPACT_T + 0.08;
+
+    // 0.35–2.25s：北极星极光圣柱自拱门穹顶直贯邮筒！
+    const beamIn = easeOutCubic(clamp01((t - 0.38) / 0.85));
+    const beamOut = 1 - easeInOutCubic(clamp01((t - 1.48) / 0.95));
+    const beamAlpha = beamIn * beamOut;
+    if (beamRef.current && beamCoreRef.current) {
+      const showBeam = beamAlpha > 0.01;
+      beamRef.current.visible = showBeam;
+      beamCoreRef.current.visible = showBeam;
+      if (showBeam) {
+        const stretch = 0.25 + beamIn * 0.75;
+        beamRef.current.scale.set(0.65 + beamAlpha * 0.55, stretch, 0.65 + beamAlpha * 0.55);
+        beamCoreRef.current.scale.set(0.45 + beamAlpha * 0.75, stretch, 0.45 + beamAlpha * 0.75);
+        (beamRef.current.material as THREE.MeshBasicMaterial).opacity = beamAlpha * 0.26;
+        (beamCoreRef.current.material as THREE.MeshBasicMaterial).opacity = beamAlpha * 0.56;
+      }
+    }
+
+    // 0.0–1.32s：发光流星折纸信使自苍穹俯冲扎入邮筒
+    const diving = t >= 0.08 && t <= INTRO_IMPACT_T + 0.08;
     if (dartRef.current) {
       dartRef.current.visible = diving;
       if (diving) {
-        const u = clamp01(t / INTRO_IMPACT_T);
+        const u = clamp01((t - 0.08) / (INTRO_IMPACT_T - 0.08));
         evalDivePos(u, pNow);
         evalDivePos(Math.min(1, u + 0.03), pNext);
         dartRef.current.position.copy(pNow);
         dartRef.current.lookAt(pNext);
-        dartRef.current.scale.setScalar(THREE.MathUtils.lerp(1.1, 0.38, u));
+        dartRef.current.scale.setScalar(THREE.MathUtils.lerp(1.18, 0.36, u));
         trailPts.current.unshift([pNow.x, pNow.y, pNow.z]);
         if (trailPts.current.length > TRAIL_LEN) trailPts.current.pop();
       }
     }
 
     if (trailRef.current) {
-      const showTrail = t <= INTRO_IMPACT_T + 0.75 && trailPts.current.length > 0;
+      const showTrail = t <= INTRO_IMPACT_T + 0.9 && trailPts.current.length > 0;
       trailRef.current.visible = showTrail;
       if (showTrail) {
         const attr = trailGeo.getAttribute('position') as THREE.BufferAttribute;
@@ -840,27 +1495,61 @@ function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObje
       }
     }
 
-    // 0.92–2.95s：螺旋金丝光带托举两封信封腾空，随后轻柔隐去
-    const ribbonU = clamp01((t - INTRO_IMPACT_T) / 1.25);
+    // 1.32–3.45s：螺旋金丝光带托举两封信封腾空，随后轻柔隐去
+    const ribbonU = clamp01((t - INTRO_IMPACT_T) / 1.45);
     const ribbonFade =
       t < INTRO_IMPACT_T
         ? 0
-        : t < 2.2
+        : t < 2.8
           ? 1
-          : 1 - easeOutCubic(clamp01((t - 2.2) / 0.85));
+          : 1 - easeOutCubic(clamp01((t - 2.8) / 0.95));
 
     if (spiralRibbonRef.current && spiralMatRef.current) {
       const show = ribbonU > 0.01 && ribbonFade > 0.01;
       spiralRibbonRef.current.visible = show;
       if (show) {
         spiralGeo.setDrawRange(0, Math.floor(easeInOutCubic(ribbonU) * totalSpiralIndices));
-        spiralMatRef.current.opacity = ribbonFade * 0.78;
+        spiralMatRef.current.opacity = ribbonFade * 0.82;
       }
     }
   });
 
   return (
     <group>
+      {/* 极光圣柱（柔光外柱 + 炽金内芯，贯通天穹与精雕邮筒） */}
+      <mesh
+        ref={beamRef}
+        position={[POSTBOX_POS.x, GROUND_Y + 5.6, POSTBOX_POS.z]}
+        visible={false}
+      >
+        <cylinderGeometry args={[0.14, 0.92, 11.2, 24, 1, true]} />
+        <meshBasicMaterial
+          color={new THREE.Color('#FFD8F0').multiplyScalar(1.35)}
+          transparent
+          opacity={0}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh
+        ref={beamCoreRef}
+        position={[POSTBOX_POS.x, GROUND_Y + 5.6, POSTBOX_POS.z]}
+        visible={false}
+      >
+        <cylinderGeometry args={[0.04, 0.24, 11.2, 16, 1, true]} />
+        <meshBasicMaterial
+          color={new THREE.Color('#FFF4CC').multiplyScalar(1.85)}
+          transparent
+          opacity={0}
+          blending={THREE.AdditiveBlending}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+
       <group ref={dartRef} visible={false}>
         <mesh geometry={planeGeo}>
           <meshStandardMaterial
@@ -871,7 +1560,7 @@ function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObje
             toneMapped={false}
           />
         </mesh>
-        <pointLight color="#FFE49E" intensity={4.8} distance={7} decay={2} />
+        <pointLight color="#FFE49E" intensity={5.2} distance={8} decay={2} />
       </group>
 
       <points ref={trailRef} geometry={trailGeo} frustumCulled={false} visible={false}>
@@ -880,7 +1569,7 @@ function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObje
           color="#FFE39B"
           size={0.28}
           transparent
-          opacity={0.92}
+          opacity={0.94}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
@@ -890,7 +1579,7 @@ function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObje
       <mesh ref={spiralRibbonRef} geometry={spiralGeo} visible={false}>
         <meshBasicMaterial
           ref={spiralMatRef}
-          color={new THREE.Color('#FFE8A6').multiplyScalar(1.75)}
+          color={new THREE.Color('#FFE8A6').multiplyScalar(1.8)}
           transparent
           opacity={0}
           blending={THREE.AdditiveBlending}
@@ -903,35 +1592,32 @@ function IntroStarMessenger3D({ elapsedRef }: { elapsedRef: React.MutableRefObje
 }
 
 /* ------------------------------------------------------------------ */
-/* 3. 悬挂微光萤火星灯串 + 电影散景光斑 + 远空漂流折纸信使 + 单晶飘雪       */
+/* 5. 悬挂萤火星灯串 + 电影散景光斑 + 单晶飘雪 + 情绪流星                 */
 /* ------------------------------------------------------------------ */
 
-const SNOW_COUNT = 92;
+const SNOW_COUNT = 88;
 const BOKEH_COUNT = 22;
 
 function PolarPostAtmosphere3D() {
   const snowRef = useRef<THREE.Points>(null);
   const bokehRef = useRef<THREE.Points>(null);
-  const skyPlanesRef = useRef<Array<THREE.Mesh | null>>([]);
   const meteorRef = useRef<THREE.Mesh>(null);
   const meteorAgeRef = useRef(-1);
   const lastMoodRef = useRef('neutral');
 
   const snowTex = useMemo(createPinpointStarTexture, []);
   const bokehTex = useMemo(createCinemaBokehTexture, []);
-  const miniPlaneGeo = useMemo(createOrigamiPlaneGeometry, []);
 
-  // 两条悬于背景极光夜空的微光萤火星灯串（替代粗糙路灯！）
   const garlandPoints = useMemo(() => {
     const pts: Array<{ x: number; y: number; z: number; warm: boolean }> = [];
     for (let strand = 0; strand < 2; strand += 1) {
       const count = 18;
       for (let i = 0; i < count; i += 1) {
         const u = i / (count - 1);
-        const x = THREE.MathUtils.lerp(-5.4, 5.4, u);
+        const x = THREE.MathUtils.lerp(-5.8, 5.8, u);
         const sag = Math.sin(u * Math.PI) * (strand === 0 ? 1.15 : 0.85);
-        const y = (strand === 0 ? 3.55 : 2.65) - sag;
-        const z = strand === 0 ? -4.2 : -5.6;
+        const y = (strand === 0 ? 3.85 : 2.95) - sag;
+        const z = strand === 0 ? -4.8 : -6.2;
         pts.push({ x, y, z, warm: i % 3 !== 0 });
       }
     }
@@ -941,8 +1627,8 @@ function PolarPostAtmosphere3D() {
   const garlandGeo = useMemo(() => {
     const pos = new Float32Array(garlandPoints.length * 3);
     const col = new Float32Array(garlandPoints.length * 3);
-    const cWarm = new THREE.Color('#FFE49C').multiplyScalar(1.4);
-    const cPink = new THREE.Color('#FFB0DC').multiplyScalar(1.3);
+    const cWarm = new THREE.Color('#FFE49C').multiplyScalar(1.38);
+    const cPink = new THREE.Color('#FFB0DC').multiplyScalar(1.28);
     garlandPoints.forEach((p, idx) => {
       pos[idx * 3] = p.x;
       pos[idx * 3 + 1] = p.y;
@@ -962,9 +1648,9 @@ function PolarPostAtmosphere3D() {
     const rand = createSeededRandom(445566);
     const pos = new Float32Array(BOKEH_COUNT * 3);
     for (let i = 0; i < BOKEH_COUNT; i += 1) {
-      pos[i * 3] = (rand() - 0.5) * 11.5;
-      pos[i * 3 + 1] = -1.6 + rand() * 6.5;
-      pos[i * 3 + 2] = -3.0 - rand() * 6.5;
+      pos[i * 3] = (rand() - 0.5) * 12;
+      pos[i * 3 + 1] = -1.5 + rand() * 6.8;
+      pos[i * 3 + 2] = -3.4 - rand() * 6.5;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -985,7 +1671,7 @@ function PolarPostAtmosphere3D() {
         x,
         y,
         z,
-        speed: 0.38 + rand() * 0.45,
+        speed: 0.36 + rand() * 0.42,
         phase: rand() * Math.PI * 2,
       };
     });
@@ -994,26 +1680,15 @@ function PolarPostAtmosphere3D() {
     return { snowGeo: g, seeds: list };
   }, []);
 
-  // 4 架极远处悠然掠过极光苍穹的微光折纸信使
-  const skyMessengerSeeds = useMemo(
-    () => [
-      { y: 3.8, z: -11.5, speed: 0.95, phase: 0.1 },
-      { y: 4.9, z: -14.2, speed: 0.72, phase: 3.4 },
-      { y: 2.9, z: -12.8, speed: 0.85, phase: 6.2 },
-    ],
-    [],
-  );
-
   useEffect(() => {
     return () => {
       snowTex.dispose();
       bokehTex.dispose();
-      miniPlaneGeo.dispose();
       garlandGeo.dispose();
       bokehGeo.dispose();
       snowGeo.dispose();
     };
-  }, [snowTex, bokehTex, miniPlaneGeo, garlandGeo, bokehGeo, snowGeo]);
+  }, [snowTex, bokehTex, garlandGeo, bokehGeo, snowGeo]);
 
   useFrame((state, delta) => {
     const safeDt = Math.min(delta, 0.05);
@@ -1046,17 +1721,6 @@ function PolarPostAtmosphere3D() {
       attr.needsUpdate = true;
     }
 
-    // 远空折纸信使缓缓滑翔
-    skyMessengerSeeds.forEach((m, idx) => {
-      const node = skyPlanesRef.current[idx];
-      if (!node) return;
-      const span = 22;
-      const x = (((t * m.speed + m.phase * 3) % span) - span * 0.5);
-      node.position.set(x, m.y + Math.sin(t * 0.9 + m.phase) * 0.35, m.z);
-      node.rotation.set(0.08, Math.PI * 0.5, Math.sin(t * 1.4 + m.phase) * 0.14);
-    });
-
-    // 情绪触发流星
     if (meteorRef.current) {
       if (meteorAgeRef.current >= 0 && meteorAgeRef.current < 1.35) {
         meteorAgeRef.current += safeDt;
@@ -1077,69 +1741,45 @@ function PolarPostAtmosphere3D() {
 
   return (
     <group>
-      {/* 背景悬挂萤火星灯串 */}
       <points geometry={garlandGeo} frustumCulled={false}>
         <pointsMaterial
           map={snowTex}
           vertexColors
-          size={0.34}
+          size={0.32}
           transparent
-          opacity={0.85}
+          opacity={0.78}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
         />
       </points>
 
-      {/* 柔和电影景深散景光斑（Bokeh） */}
       <points ref={bokehRef} geometry={bokehGeo} frustumCulled={false}>
         <pointsMaterial
           map={bokehTex}
           color="#FFD8EE"
-          size={1.05}
+          size={1.0}
           transparent
-          opacity={0.22}
+          opacity={0.2}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
         />
       </points>
 
-      {/* 单晶雪花 */}
       <points ref={snowRef} geometry={snowGeo} frustumCulled={false}>
         <pointsMaterial
           map={snowTex}
           color="#FFF5FB"
           size={0.14}
           transparent
-          opacity={0.68}
+          opacity={0.65}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
           toneMapped={false}
         />
       </points>
 
-      {/* 远空悠然掠过的微光折纸信使 */}
-      {skyMessengerSeeds.map((_, idx) => (
-        <mesh
-          key={`distant-plane-${idx}`}
-          ref={(el) => {
-            skyPlanesRef.current[idx] = el;
-          }}
-          geometry={miniPlaneGeo}
-          scale={0.36}
-        >
-          <meshBasicMaterial
-            color={new THREE.Color('#FFF0C4').multiplyScalar(1.35)}
-            transparent
-            opacity={0.55}
-            side={THREE.DoubleSide}
-            toneMapped={false}
-          />
-        </mesh>
-      ))}
-
-      {/* 情绪联动流星 */}
       <mesh ref={meteorRef} rotation={[0, 0, 1.32]} visible={false}>
         <cylinderGeometry args={[0.012, 0.065, 3.6, 5]} />
         <meshBasicMaterial
@@ -1156,10 +1796,10 @@ function PolarPostAtmosphere3D() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 4. 双封 3D 实体鎏金信封（全宽高比防裁切 + 跃出信纸物理衔接）             */
+/* 6. 双封 3D 实体鎏金信封（16 块真 3D 蜡封爆裂解体 + 跃出信纸物理衔接）    */
 /* ------------------------------------------------------------------ */
 
-const WAX_SHARD_COUNT = 28;
+const EXPLOSION_SPARK_COUNT = 120;
 const CHAIN_SHARD_COUNT = 130;
 
 function FloatingEnvelopes3D({
@@ -1180,28 +1820,32 @@ function FloatingEnvelopes3D({
   const letterJumpTarget = usePostboxTheaterStore((s) => s.letterJumpTarget);
   const chainShatterToken = usePostboxTheaterStore((s) => s.chainShatterToken);
   const setStage = usePostboxTheaterStore((s) => s.setStage);
+  const triggerSealShatter = usePostboxTheaterStore((s) => s.triggerSealShatter);
   const triggerLetterJump = usePostboxTheaterStore((s) => s.triggerLetterJump);
 
   const isSecretReady = secretUnlocked || demoMidnightMode || isSecretLetterUnlocked();
 
   const openEnvRef = useRef<THREE.Group>(null);
   const openFlapRef = useRef<THREE.Group>(null);
-  const openWaxUpperRef = useRef<THREE.Group>(null);
-  const openWaxLowerRef = useRef<THREE.Group>(null);
-  const openTearGlowRef = useRef<THREE.Mesh>(null);
+  const openWaxPiecesRef = useRef<Array<THREE.Mesh | null>>([]);
+  const openCrackGlowRef = useRef<THREE.Sprite>(null);
+  const openChargeRingRef = useRef<THREE.Mesh>(null);
+  const openPocketGlowRef = useRef<THREE.Sprite>(null);
+  const openUnsealedCrestRef = useRef<THREE.Group>(null);
   const openJumpSheetRef = useRef<THREE.Mesh>(null);
 
   const secretEnvRef = useRef<THREE.Group>(null);
   const secretFlapRef = useRef<THREE.Group>(null);
-  const secretWaxUpperRef = useRef<THREE.Group>(null);
-  const secretWaxLowerRef = useRef<THREE.Group>(null);
-  const secretTearGlowRef = useRef<THREE.Mesh>(null);
+  const secretWaxPiecesRef = useRef<Array<THREE.Mesh | null>>([]);
+  const secretCrackGlowRef = useRef<THREE.Sprite>(null);
+  const secretChargeRingRef = useRef<THREE.Mesh>(null);
+  const secretPocketGlowRef = useRef<THREE.Sprite>(null);
+  const secretUnsealedCrestRef = useRef<THREE.Group>(null);
   const secretJumpSheetRef = useRef<THREE.Mesh>(null);
 
   const padlockRef = useRef<THREE.Group>(null);
-  const sliceSparkRef = useRef<THREE.Group>(null);
-
-  const waxShardsRef = useRef<THREE.InstancedMesh>(null);
+  const waxExplosionFlareRef = useRef<THREE.Sprite>(null);
+  const explosionSparksRef = useRef<THREE.InstancedMesh>(null);
   const chainShardsRef = useRef<THREE.InstancedMesh>(null);
 
   const openTex = useMemo(() => createEnvelopeTexture('open'), []);
@@ -1212,11 +1856,44 @@ function FloatingEnvelopes3D({
   const secretLiningTex = useMemo(() => createEnvelopeLiningTexture('secret'), []);
   const openWaxTex = useMemo(() => createWaxSealTextures('open'), []);
   const secretWaxTex = useMemo(() => createWaxSealTextures('secret'), []);
-  const splitWaxGeos = useMemo(createSplitWaxSealGeometries, []);
+  const fracturedWax = useMemo(createFracturedWaxGeometries, []);
   const glitterMap = useMemo(createCrystalGlitterMap, []);
   const haloTex = useMemo(createLuxuryStarHaloTexture, []);
+  const crackTex = useMemo(createSpiderwebCrackTexture, []);
+  const flareTex = useMemo(createAnamorphicFlareTexture, []);
 
-  // 三角形信封盖（归一化 UV 精准贴合双线金箔滚边 + 纸纹贴图）
+  const openWaxMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        map: openWaxTex.map,
+        bumpMap: openWaxTex.bumpMap,
+        bumpScale: 0.022,
+        metalness: 0.16,
+        roughness: 0.34,
+        clearcoat: 0.62,
+        clearcoatRoughness: 0.28,
+        transparent: true,
+        opacity: 1,
+      }),
+    [openWaxTex],
+  );
+
+  const secretWaxMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        map: secretWaxTex.map,
+        bumpMap: secretWaxTex.bumpMap,
+        bumpScale: 0.022,
+        metalness: 0.2,
+        roughness: 0.32,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.26,
+        transparent: true,
+        opacity: 1,
+      }),
+    [secretWaxTex],
+  );
+
   const flapGeo = useMemo(() => {
     const shape = new THREE.Shape();
     shape.moveTo(-0.85, 0);
@@ -1242,7 +1919,6 @@ function FloatingEnvelopes3D({
     return g;
   }, []);
 
-  // 翻开盖子时内部露出的三角形星图内衬面
   const flapLiningGeo = useMemo(() => {
     const shape = new THREE.Shape();
     shape.moveTo(-0.8, -0.02);
@@ -1260,16 +1936,16 @@ function FloatingEnvelopes3D({
     return g;
   }, []);
 
-  const waxShardGeo = useMemo(() => new THREE.TetrahedronGeometry(0.036, 0), []);
-  const waxShardMat = useMemo(
+  const sparkGeo = useMemo(() => new THREE.OctahedronGeometry(0.026, 0), []);
+  const sparkMat = useMemo(
     () =>
-      new THREE.MeshPhysicalMaterial({
-        color: '#A51E3A',
-        emissive: '#5C0B1C',
-        emissiveIntensity: 0.35,
-        metalness: 0.16,
-        roughness: 0.35,
-        clearcoat: 0.5,
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color('#FFE8A2').multiplyScalar(2.1),
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
       }),
     [],
   );
@@ -1288,19 +1964,18 @@ function FloatingEnvelopes3D({
     [],
   );
 
-  const waxShardSeeds = useMemo(() => {
+  const explosionSparkSeeds = useMemo(() => {
     const rand = createSeededRandom(314159);
-    return Array.from({ length: WAX_SHARD_COUNT }, () => {
+    return Array.from({ length: EXPLOSION_SPARK_COUNT }, () => {
       const a = rand() * Math.PI * 2;
-      const spd = 1.4 + rand() * 3.1;
+      const elev = (rand() - 0.35) * Math.PI * 0.65;
+      const spd = 2.0 + rand() * 4.8;
       return {
-        vx: Math.cos(a) * spd,
-        vy: 0.8 + rand() * 2.4,
-        vz: 0.8 + rand() * 2.2,
-        rx: (rand() - 0.5) * 14,
-        ry: (rand() - 0.5) * 14,
-        size: 0.65 + rand() * 0.9,
-        life: 0.9 + rand() * 0.55,
+        vx: Math.cos(a) * Math.cos(elev) * spd,
+        vy: Math.sin(elev) * spd + 0.9,
+        vz: (0.4 + rand() * 0.9) * spd * 0.65,
+        size: 0.45 + rand() * 1.15,
+        life: 0.72 + rand() * 0.62,
       };
     });
   }, []);
@@ -1323,20 +1998,19 @@ function FloatingEnvelopes3D({
   }, []);
 
   const lastSealTokenRef = useRef(sealShatterToken);
-  const sealBurstAgeRef = useRef(-1);
-  const sealOriginRef = useRef(new THREE.Vector3(0, 0.35, 2.35));
+  const sealOriginRef = useRef(new THREE.Vector3(0, 0.5, 2.35));
 
-  // 两段式物理拆封时间轴：0.0–0.78s 蜡封沿锯齿逐渐撕开 → 0.78–1.42s 信封盖缓缓掀开 → 1.36–1.95s 信纸跃出
+  // 三段式物理爆裂启封时间轴：0–0.62s 蛛网蓄力龟裂 → 0.62–1.30s 16块蜡封3D爆裂 + 120火星 + 眩光微震 → 1.06–2.0s 掀盖跃纸
   const unsealSeqRef = useRef<{
     active: boolean;
     target: 'open' | 'secret';
     elapsed: number;
-    startTear: number;
+    detonated: boolean;
     jumpFired: boolean;
-  }>({ active: false, target: 'open', elapsed: 0, startTear: 0, jumpFired: false });
+  }>({ active: false, target: 'open', elapsed: 0, detonated: false, jumpFired: false });
 
-  const openTearRef = useRef(0);
-  const secretTearRef = useRef(0);
+  const openWaxDetonatedRef = useRef(false);
+  const secretWaxDetonatedRef = useRef(false);
 
   const lastJumpTokenRef = useRef(letterJumpToken);
   const jumpAgeRef = useRef(-1);
@@ -1344,7 +2018,7 @@ function FloatingEnvelopes3D({
 
   const lastChainTokenRef = useRef(chainShatterToken);
   const chainBurstAgeRef = useRef(-1);
-  const chainOriginRef = useRef(new THREE.Vector3(0, 0.35, 2.35));
+  const chainOriginRef = useRef(new THREE.Vector3(0, 0.45, 2.35));
 
   const openFlapAngleRef = useRef(0);
   const secretFlapAngleRef = useRef(0);
@@ -1352,7 +2026,6 @@ function FloatingEnvelopes3D({
   const targetPosA = useMemo(() => new THREE.Vector3(), []);
   const targetPosB = useMemo(() => new THREE.Vector3(), []);
   const scratchPos = useMemo(() => new THREE.Vector3(), []);
-  const scratchEuler = useMemo(() => new THREE.Euler(), []);
   const scratchQuat = useMemo(() => new THREE.Quaternion(), []);
   const scratchScale = useMemo(() => new THREE.Vector3(), []);
   const scratchMat = useMemo(() => new THREE.Matrix4(), []);
@@ -1369,15 +2042,18 @@ function FloatingEnvelopes3D({
       openWaxTex.bumpMap.dispose();
       secretWaxTex.map.dispose();
       secretWaxTex.bumpMap.dispose();
-      splitWaxGeos.upperGeo.dispose();
-      splitWaxGeos.lowerGeo.dispose();
-      splitWaxGeos.fullGeo.dispose();
+      openWaxMat.dispose();
+      secretWaxMat.dispose();
+      fracturedWax.pieces.forEach((p) => p.geo.dispose());
+      fracturedWax.fullGeo.dispose();
       glitterMap.dispose();
       haloTex.dispose();
+      crackTex.dispose();
+      flareTex.dispose();
       flapGeo.dispose();
       flapLiningGeo.dispose();
-      waxShardGeo.dispose();
-      waxShardMat.dispose();
+      sparkGeo.dispose();
+      sparkMat.dispose();
       chainShardGeo.dispose();
       chainShardMat.dispose();
     };
@@ -1390,13 +2066,17 @@ function FloatingEnvelopes3D({
     secretLiningTex,
     openWaxTex,
     secretWaxTex,
-    splitWaxGeos,
+    openWaxMat,
+    secretWaxMat,
+    fracturedWax,
     glitterMap,
     haloTex,
+    crackTex,
+    flareTex,
     flapGeo,
     flapLiningGeo,
-    waxShardGeo,
-    waxShardMat,
+    sparkGeo,
+    sparkMat,
     chainShardGeo,
     chainShardMat,
   ]);
@@ -1407,68 +2087,67 @@ function FloatingEnvelopes3D({
     const ct = state.clock.elapsedTime;
     const store = usePostboxTheaterStore.getState();
 
-    // 重播时复原蜡封撕裂进度
-    if (store.stage === 'intro' && !store.openUnsealed) openTearRef.current = 0;
-    if (store.stage === 'intro' && !store.secretUnsealed) secretTearRef.current = 0;
+    // 重播时复原蜡封爆裂状态
+    if (store.stage === 'intro' && !store.openUnsealed) {
+      openWaxDetonatedRef.current = false;
+      openWaxMat.opacity = 1;
+      openWaxMat.emissive.set('#000000');
+      openWaxMat.emissiveIntensity = 0;
+    }
+    if (store.stage === 'intro' && !store.secretUnsealed) {
+      secretWaxDetonatedRef.current = false;
+      secretWaxMat.opacity = 1;
+      secretWaxMat.emissive.set('#000000');
+      secretWaxMat.emissiveIntensity = 0;
+    }
 
-    // 关键修复：aspect < 1.15（含手机竖屏、平板、正方形分屏）全部采用优雅上下错落排布，100% 零左右裁切！
     const aspect = state.size.width / Math.max(1, state.size.height);
     const useStacked = aspect < 1.15;
 
+    // 检测新的蜡封爆裂启封指令
     if (sealShatterToken !== lastSealTokenRef.current) {
       lastSealTokenRef.current = sealShatterToken;
-      sealBurstAgeRef.current = 0;
-      waxShardMat.color.set(sealShatterTarget === 'open' ? '#A61E3B' : '#244F8A');
-      waxShardMat.emissive.set(sealShatterTarget === 'open' ? '#580A1C' : '#122A54');
+      sparkMat.color.copy(
+        new THREE.Color(sealShatterTarget === 'open' ? '#FFE496' : '#B8E0FF').multiplyScalar(2.15),
+      );
       const src = sealShatterTarget === 'open' ? openEnvRef.current : secretEnvRef.current;
       if (src) {
         sealOriginRef.current.copy(src.position);
-        sealOriginRef.current.z += 0.12;
+        sealOriginRef.current.z += 0.14;
       }
       unsealSeqRef.current = {
         active: true,
         target: sealShatterTarget,
         elapsed: 0,
-        startTear: store.sealInitialSlice,
+        detonated: false,
         jumpFired: false,
       };
     }
-    if (sealBurstAgeRef.current >= 0) {
-      sealBurstAgeRef.current += safeDt;
-      if (sealBurstAgeRef.current > 1.75) sealBurstAgeRef.current = -1;
-    }
 
-    // 推进两段式「蜡封逐渐撕开 → 信封盖逐渐掀开 → 信纸跃出」物理时间轴
     const seq = unsealSeqRef.current;
     if (seq.active) {
       seq.elapsed += safeDt;
-      // 根据是否已经手动划过，动态缩短剩余撕蜡时长（手划满只需 0.28s，直接点启封完整演绎 0.78s 撕蜡！）
-      const tearDur = THREE.MathUtils.lerp(0.78, 0.28, seq.startTear);
-      const tearU = clamp01(seq.elapsed / Math.max(0.18, tearDur));
-      const tearVal = THREE.MathUtils.lerp(seq.startTear, 1, easeInOutCubic(tearU));
-      if (seq.target === 'open') openTearRef.current = tearVal;
-      else secretTearRef.current = tearVal;
+      const src = seq.target === 'open' ? openEnvRef.current : secretEnvRef.current;
+      if (src && !seq.detonated) {
+        sealOriginRef.current.copy(src.position);
+        sealOriginRef.current.z += 0.14;
+      }
 
-      // 蜡封撕开后，0.70s 后触发信纸跃出
-      if (!seq.jumpFired && seq.elapsed >= tearDur + 0.56) {
+      if (!seq.detonated && seq.elapsed >= WAX_CHARGE_DUR) {
+        seq.detonated = true;
+        if (seq.target === 'open') openWaxDetonatedRef.current = true;
+        else secretWaxDetonatedRef.current = true;
+        store.triggerCameraShake(0.115);
+      }
+
+      if (!seq.jumpFired && seq.elapsed >= WAX_LETTER_JUMP_T) {
         seq.jumpFired = true;
         jumpAgeRef.current = 0;
         jumpTargetRef.current = seq.target;
       }
-      if (seq.elapsed > tearDur + 1.45) {
+
+      if (seq.elapsed > 2.45) {
         seq.active = false;
-      }
-    } else {
-      // 未触发自动拆封前，手指在滑轨上慢划即可实时看到蜡封逐渐撕开！
-      if (store.stage === 'inspect_open' && !store.openUnsealed) {
-        openTearRef.current = THREE.MathUtils.damp(openTearRef.current, store.sliceProgress * 0.9, 10, safeDt);
-      } else if (store.openUnsealed) {
-        openTearRef.current = 1;
-      }
-      if (store.stage === 'inspect_secret' && isSecretReady && !store.secretUnsealed) {
-        secretTearRef.current = THREE.MathUtils.damp(secretTearRef.current, store.sliceProgress * 0.9, 10, safeDt);
-      } else if (store.secretUnsealed) {
-        secretTearRef.current = 1;
       }
     }
 
@@ -1508,9 +2187,9 @@ function FloatingEnvelopes3D({
     let secretRotZ = -0.03;
 
     if (store.stage === 'intro') {
-      // 0.92s 流星扎进邮筒后，两封信沿螺旋金带优雅升起定格
-      const pA = easeInOutCubic(clamp01((t - (INTRO_IMPACT_T + 0.08)) / 1.65));
-      const pB = easeInOutCubic(clamp01((t - (INTRO_IMPACT_T + 0.34)) / 1.65));
+      // 1.32s 极光圣柱贯顶后，两封信沿螺旋金带优雅升起并捕捉鎏金反光
+      const pA = easeInOutCubic(clamp01((t - (INTRO_IMPACT_T + 0.12)) / 2.15));
+      const pB = easeInOutCubic(clamp01((t - (INTRO_IMPACT_T + 0.42)) / 2.15));
 
       const restA = useStacked
         ? new THREE.Vector3(-0.08, 1.18, 1.45)
@@ -1523,19 +2202,19 @@ function FloatingEnvelopes3D({
       const arcB = Math.sin(pB * Math.PI);
 
       targetPosA.lerpVectors(MAIL_SLOT_WORLD, restA, pA);
-      targetPosA.y += arcA * 1.2;
-      targetPosA.x -= arcA * 0.65;
+      targetPosA.y += arcA * 1.3;
+      targetPosA.x -= arcA * 0.75;
 
       targetPosB.lerpVectors(MAIL_SLOT_WORLD, restB, pB);
-      targetPosB.y += arcB * 1.05;
-      targetPosB.x += arcB * 0.75;
+      targetPosB.y += arcB * 1.12;
+      targetPosB.x += arcB * 0.82;
 
-      const visA = t >= INTRO_IMPACT_T ? easeOutCubic(clamp01((t - INTRO_IMPACT_T) / 0.55)) : 0;
-      const visB = t >= INTRO_IMPACT_T + 0.25 ? easeOutCubic(clamp01((t - (INTRO_IMPACT_T + 0.25)) / 0.55)) : 0;
+      const visA = t >= INTRO_IMPACT_T + 0.06 ? easeOutCubic(clamp01((t - (INTRO_IMPACT_T + 0.06)) / 0.62)) : 0;
+      const visB = t >= INTRO_IMPACT_T + 0.34 ? easeOutCubic(clamp01((t - (INTRO_IMPACT_T + 0.34)) / 0.62)) : 0;
       openScale *= Math.max(0.001, visA);
       secretScale *= Math.max(0.001, visB);
-      openRotY = (1 - pA) * Math.PI * 1.6 + 0.1;
-      secretRotY = -(1 - pB) * Math.PI * 1.6 - 0.1;
+      openRotY = (1 - pA) * Math.PI * 1.85 + 0.1;
+      secretRotY = -(1 - pB) * Math.PI * 1.85 - 0.1;
 
       if (openEnvRef.current) {
         openEnvRef.current.visible = visA > 0.01;
@@ -1562,23 +2241,22 @@ function FloatingEnvelopes3D({
           targetPosB.set(1.26, 0.52 + hoverSecret, 1.35);
         }
       } else if (store.stage === 'inspect_open') {
-        targetPosA.set(0, 0.52 + hoverOpen * 0.4, 2.25);
-        openScale = useStacked ? 0.94 : 1.08;
-        openRotY = Math.sin(ct * 0.8) * 0.12;
+        targetPosA.set(0, 0.5 + hoverOpen * 0.38, 2.25);
+        openScale = useStacked ? 0.96 : 1.1;
+        openRotY = Math.sin(ct * 0.8) * 0.1;
         openRotZ = 0;
 
         targetPosB.set(3.4, -0.8, -1.2);
         secretScale = 0.42;
       } else if (store.stage === 'inspect_secret') {
-        targetPosB.set(0, isSecretReady ? 0.52 + hoverSecret * 0.4 : 0.92 + hoverSecret * 0.35, 2.25);
-        secretScale = useStacked ? (isSecretReady ? 0.94 : 0.82) : 1.06;
-        secretRotY = Math.sin(ct * 0.8) * 0.12;
+        targetPosB.set(0, isSecretReady ? 0.5 + hoverSecret * 0.38 : 0.92 + hoverSecret * 0.35, 2.25);
+        secretScale = useStacked ? (isSecretReady ? 0.96 : 0.82) : 1.08;
+        secretRotY = Math.sin(ct * 0.8) * 0.1;
         secretRotZ = 0;
 
         targetPosA.set(-3.4, -0.8, -1.2);
         openScale = 0.42;
       } else if (store.stage === 'reading_open') {
-        // 关键设计：读信时敞开的 3D 红金信封稳稳托在祝福信纸正后下方，强化“信纸就是从信封里跳出来的”空间感！
         targetPosA.set(0, -1.48 + hoverOpen * 0.25, 1.85);
         openScale = useStacked ? 1.02 : 1.12;
         openRotX = -0.22;
@@ -1622,79 +2300,262 @@ function FloatingEnvelopes3D({
       }
     }
 
-    // 严格遵守两段顺序：只有等蜡封撕开进度 >= 0.92 后，三角形信封盖才缓缓掀开！
-    const openFlapShouldOpen =
-      openTearRef.current >= 0.92 &&
+    // 驱动 16 块 3D 蜡封碎片：完整待命 → 蓄力震动微裂 + 蛛网金纹 + 收缩金环 → 0.62s 3D 爆裂炸开！
+    const updateFracturedWax = (
+      variant: 'open' | 'secret',
+      pieceRefs: Array<THREE.Mesh | null>,
+      mat: THREE.MeshPhysicalMaterial,
+      crackGlow: THREE.Sprite | null,
+      chargeRing: THREE.Mesh | null,
+      pocketGlow: THREE.Sprite | null,
+      unsealedCrest: THREE.Group | null,
+      isUnsealed: boolean,
+      visibleBase: boolean,
+    ) => {
+      const isSeqTarget = seq.active && seq.target === variant;
+      const alreadyDone =
+        (variant === 'open' ? openWaxDetonatedRef.current : secretWaxDetonatedRef.current) &&
+        !isSeqTarget;
+
+      // 拆封完毕后，显示精致星辉已启封微章（彻底告别半块残蜡！）
+      if (unsealedCrest) {
+        const showCrest =
+          visibleBase &&
+          isUnsealed &&
+          (alreadyDone || (isSeqTarget && seq.elapsed > WAX_CHARGE_DUR + 0.55));
+        unsealedCrest.visible = showCrest;
+        if (showCrest) {
+          unsealedCrest.rotation.z = ct * 0.45;
+        }
+      }
+
+      if (alreadyDone || !visibleBase) {
+        for (let i = 0; i < fracturedWax.pieces.length; i += 1) {
+          const m = pieceRefs[i];
+          if (m) m.visible = false;
+        }
+        if (crackGlow) crackGlow.visible = false;
+        if (chargeRing) chargeRing.visible = false;
+      } else if (!isSeqTarget && !isUnsealed) {
+        // 完整未拆封态：16 块紧密无缝贴合，待拆态带呼吸金环微引
+        mat.opacity = 1;
+        mat.emissive.set('#000000');
+        mat.emissiveIntensity = 0;
+        for (let i = 0; i < fracturedWax.pieces.length; i += 1) {
+          const m = pieceRefs[i];
+          if (!m) continue;
+          m.visible = true;
+          m.position.set(0, 0, 0);
+          m.rotation.set(0, 0, 0);
+          m.scale.setScalar(1);
+        }
+        if (crackGlow) crackGlow.visible = false;
+        const isInspecting =
+          (variant === 'open' && store.stage === 'inspect_open') ||
+          (variant === 'secret' && store.stage === 'inspect_secret' && isSecretReady);
+        if (chargeRing) {
+          chargeRing.visible = isInspecting;
+          if (isInspecting) {
+            const pulse = 1.02 + Math.sin(ct * 3.4) * 0.08;
+            chargeRing.scale.setScalar(pulse);
+            chargeRing.rotation.z = ct * 0.55;
+            (chargeRing.material as THREE.MeshBasicMaterial).opacity = 0.42 + Math.sin(ct * 3.4) * 0.2;
+          }
+        }
+      } else if (isSeqTarget) {
+        const e = seq.elapsed;
+        if (e < WAX_CHARGE_DUR) {
+          // Beat 1（0.0–0.62s）：蓄力颤动 + 16 块碎片沿裂纹微微浮离 + 蛛网金纹燃烧 + 聚能金环急速收缩
+          const p = clamp01(e / WAX_CHARGE_DUR);
+          const eased = p * p;
+          mat.opacity = 1;
+          mat.emissive.set(variant === 'open' ? '#FF8F4C' : '#68B4FF');
+          mat.emissiveIntensity = eased * 1.15;
+
+          for (let i = 0; i < fracturedWax.pieces.length; i += 1) {
+            const m = pieceRefs[i];
+            const spec = fracturedWax.pieces[i];
+            if (!m) continue;
+            m.visible = true;
+            const jitter = Math.sin(ct * 65 + spec.phase) * 0.008 * eased;
+            const sep = eased * spec.floatDist;
+            m.position.set(
+              spec.dir.x * sep + jitter,
+              spec.dir.y * sep + Math.cos(ct * 58 + spec.phase) * 0.008 * eased,
+              spec.dir.z * sep * 0.9,
+            );
+            m.rotation.set(
+              spec.rotVel.x * 0.008 * eased,
+              spec.rotVel.y * 0.008 * eased,
+              spec.rotVel.z * 0.008 * eased,
+            );
+            m.scale.setScalar(1);
+          }
+
+          if (crackGlow) {
+            crackGlow.visible = true;
+            const s = 0.34 + eased * 0.56;
+            crackGlow.scale.set(s, s, 1);
+            (crackGlow.material as THREE.SpriteMaterial).opacity = 0.25 + eased * 0.75;
+          }
+          if (chargeRing) {
+            chargeRing.visible = true;
+            const shrink = THREE.MathUtils.lerp(1.48, 0.52, easeInOutCubic(p));
+            chargeRing.scale.setScalar(shrink);
+            chargeRing.rotation.z = ct * (2.5 + p * 8);
+            (chargeRing.material as THREE.MeshBasicMaterial).opacity = 0.45 + p * 0.55;
+          }
+        } else {
+          // Beat 2（0.62–1.52s）：轰然 3D 爆裂炸散！
+          const bt = e - WAX_CHARGE_DUR;
+          const life = 0.92;
+          const u = clamp01(bt / life);
+          const fade = 1 - u * u;
+          mat.opacity = fade;
+          mat.emissive.set(variant === 'open' ? '#FFB25C' : '#8AD0FF');
+          mat.emissiveIntensity = (1 - u) * 1.4;
+
+          for (let i = 0; i < fracturedWax.pieces.length; i += 1) {
+            const m = pieceRefs[i];
+            const spec = fracturedWax.pieces[i];
+            if (!m) continue;
+            const alive = bt < life;
+            m.visible = alive;
+            if (alive) {
+              const dist = spec.floatDist + bt * spec.speed;
+              m.position.set(
+                spec.dir.x * dist,
+                spec.dir.y * dist - 2.6 * bt * bt,
+                spec.dir.z * dist,
+              );
+              m.rotation.set(spec.rotVel.x * bt, spec.rotVel.y * bt, spec.rotVel.z * bt);
+              m.scale.setScalar(Math.max(0.01, 1 - u * 0.65));
+            }
+          }
+
+          if (crackGlow) {
+            const flash = bt < 0.35;
+            crackGlow.visible = flash;
+            if (flash) {
+              const fp = bt / 0.35;
+              const s = 0.9 + fp * 1.3;
+              crackGlow.scale.set(s, s, 1);
+              (crackGlow.material as THREE.SpriteMaterial).opacity = (1 - fp) * 0.95;
+            }
+          }
+          if (chargeRing) chargeRing.visible = false;
+        }
+      }
+
+      // 信封盖掀开时，袋口柔和升腾的暖金光晕
+      if (pocketGlow) {
+        const isOpened =
+          (variant === 'open' ? openFlapAngleRef.current : secretFlapAngleRef.current) < -0.65;
+        pocketGlow.visible = isOpened;
+        if (isOpened) {
+          const s = 1.15 + Math.sin(ct * 2.6) * 0.1;
+          pocketGlow.scale.set(s * 1.25, s * 0.72, 1);
+        }
+      }
+    };
+
+    updateFracturedWax(
+      'open',
+      openWaxPiecesRef.current,
+      openWaxMat,
+      openCrackGlowRef.current,
+      openChargeRingRef.current,
+      openPocketGlowRef.current,
+      openUnsealedCrestRef.current,
+      store.openUnsealed,
+      true,
+    );
+    updateFracturedWax(
+      'secret',
+      secretWaxPiecesRef.current,
+      secretWaxMat,
+      secretCrackGlowRef.current,
+      secretChargeRingRef.current,
+      secretPocketGlowRef.current,
+      secretUnsealedCrestRef.current,
+      store.secretUnsealed,
+      isSecretReady,
+    );
+
+    // 严格遵守爆裂后掀盖时序：0.62s 爆裂 → 1.06s 信封盖缓缓掀开至 148°！
+    const openFlapReady =
       store.openUnsealed &&
-      (store.stage === 'reading_open' || store.stage === 'inspect_open');
-    const secretFlapShouldOpen =
-      secretTearRef.current >= 0.92 &&
+      (!seq.active || seq.target !== 'open' || seq.elapsed >= WAX_FLAP_OPEN_T);
+    const secretFlapReady =
       store.secretUnsealed &&
-      (store.stage === 'reading_secret' || store.stage === 'inspect_secret');
+      (!seq.active || seq.target !== 'secret' || seq.elapsed >= WAX_FLAP_OPEN_T);
+
+    const openFlapShouldOpen =
+      openFlapReady && (store.stage === 'reading_open' || store.stage === 'inspect_open');
+    const secretFlapShouldOpen =
+      secretFlapReady && (store.stage === 'reading_secret' || store.stage === 'inspect_secret');
 
     openFlapAngleRef.current = THREE.MathUtils.damp(
       openFlapAngleRef.current,
-      openFlapShouldOpen ? -2.48 : 0,
-      3.6,
+      openFlapShouldOpen ? -2.56 : 0,
+      3.8,
       safeDt,
     );
     secretFlapAngleRef.current = THREE.MathUtils.damp(
       secretFlapAngleRef.current,
-      secretFlapShouldOpen ? -2.48 : 0,
-      3.6,
+      secretFlapShouldOpen ? -2.56 : 0,
+      3.8,
       safeDt,
     );
 
     if (openFlapRef.current) openFlapRef.current.rotation.x = openFlapAngleRef.current;
     if (secretFlapRef.current) secretFlapRef.current.rotation.x = secretFlapAngleRef.current;
 
-    // 实时驱动上下两半熔蜡的「逐渐撬起撕开」物理姿态与暖金裂纹光带
-    const applyWaxTearPose = (
-      tear: number,
-      upper: THREE.Group | null,
-      lower: THREE.Group | null,
-      glow: THREE.Mesh | null,
-      visibleBase: boolean,
-    ) => {
-      if (upper) {
-        const peel = clamp01((tear - 0.15) / 0.85);
-        const fadeOut = 1 - clamp01((tear - 0.84) / 0.16);
-        upper.visible = visibleBase && fadeOut > 0.02;
-        if (upper.visible) {
-          upper.position.set(0, -0.54 + peel * 0.15, 0.012 + peel * 0.11);
-          upper.rotation.set(-peel * 0.95, 0, peel * 0.12);
-          upper.scale.setScalar(Math.max(0.01, fadeOut));
-        }
+    // 爆裂瞬间横向电影眩光（Anamorphic Lens Flare）
+    if (waxExplosionFlareRef.current) {
+      const bt = seq.active ? seq.elapsed - WAX_CHARGE_DUR : -1;
+      const showFlare = bt >= 0 && bt < 0.55;
+      waxExplosionFlareRef.current.visible = showFlare;
+      if (showFlare) {
+        const fp = bt / 0.55;
+        const env = Math.sin(fp * Math.PI) * Math.exp(-fp * 1.2);
+        waxExplosionFlareRef.current.position.copy(sealOriginRef.current);
+        waxExplosionFlareRef.current.scale.set(4.8 * (0.35 + fp * 1.1), 0.45 * (1 - fp * 0.35), 1);
+        (waxExplosionFlareRef.current.material as THREE.SpriteMaterial).opacity = env * 0.96;
       }
-      if (lower) {
-        // 下半片蜡封撕裂后仍作为真实残蜡粘在信封袋身上！
-        lower.visible = visibleBase;
-      }
-      if (glow) {
-        const showCrack = visibleBase && tear > 0.04 && tear < 0.92;
-        glow.visible = showCrack;
-        if (showCrack) {
-          const width = Math.max(0.05, Math.min(1, tear * 1.15));
-          glow.scale.set(width, 0.7 + Math.sin(ct * 32) * 0.25, 1);
-        }
-      }
-    };
-    applyWaxTearPose(
-      openTearRef.current,
-      openWaxUpperRef.current,
-      openWaxLowerRef.current,
-      openTearGlowRef.current,
-      true,
-    );
-    applyWaxTearPose(
-      secretTearRef.current,
-      secretWaxUpperRef.current,
-      secretWaxLowerRef.current,
-      secretTearGlowRef.current,
-      isSecretReady,
-    );
+    }
 
-    // 3D 信纸物理“跃出信封口”动画（0.0–0.85s 从敞开信封口嗖地抽出并前跃展开）
+    // 120 粒爆裂炽金火星粒子（0.62s 瞬间径向喷涌）
+    if (explosionSparksRef.current) {
+      const bt = seq.active ? seq.elapsed - WAX_CHARGE_DUR : -1;
+      const active = bt >= 0 && bt < 1.38;
+      explosionSparksRef.current.visible = active;
+      if (active) {
+        for (let i = 0; i < EXPLOSION_SPARK_COUNT; i += 1) {
+          const s = explosionSparkSeeds[i];
+          if (bt >= s.life) {
+            scratchScale.set(0, 0, 0);
+            scratchMat.compose(scratchPos.set(0, -999, 0), scratchQuat.identity(), scratchScale);
+            explosionSparksRef.current.setMatrixAt(i, scratchMat);
+            continue;
+          }
+          const drag = (1 - Math.exp(-2.6 * bt)) / 2.6;
+          const fade = 1 - bt / s.life;
+          scratchPos.set(
+            sealOriginRef.current.x + s.vx * drag,
+            sealOriginRef.current.y + s.vy * drag - 1.65 * bt * bt,
+            sealOriginRef.current.z + s.vz * drag,
+          );
+          scratchQuat.identity();
+          scratchScale.setScalar(s.size * fade);
+          scratchMat.compose(scratchPos, scratchQuat, scratchScale);
+          explosionSparksRef.current.setMatrixAt(i, scratchMat);
+        }
+        explosionSparksRef.current.instanceMatrix.needsUpdate = true;
+      }
+    }
+
+    // 3D 信纸物理跃出信封口动画
     const updateJumpSheet = (mesh: THREE.Mesh | null, isTarget: boolean) => {
       if (!mesh) return;
       const age = jumpAgeRef.current;
@@ -1703,9 +2564,9 @@ function FloatingEnvelopes3D({
       if (active) {
         const u = clamp01(age / 0.88);
         const lift = easeOutCubic(u);
-        mesh.position.set(0, 0.08 + lift * 1.15, 0.03 + lift * 0.55);
+        mesh.position.set(0, 0.08 + lift * 1.18, 0.03 + lift * 0.58);
         mesh.rotation.x = -lift * 0.28;
-        mesh.scale.setScalar(0.85 + lift * 0.35);
+        mesh.scale.setScalar(0.85 + lift * 0.36);
       }
     };
     updateJumpSheet(openJumpSheetRef.current, jumpTargetRef.current === 'open');
@@ -1713,57 +2574,6 @@ function FloatingEnvelopes3D({
 
     if (padlockRef.current) {
       padlockRef.current.rotation.z = Math.sin(ct * 1.8) * 0.14;
-    }
-
-    // 实时 3D 划封口金火花裁纸光点
-    if (sliceSparkRef.current) {
-      const slicing =
-        (store.stage === 'inspect_open' || (store.stage === 'inspect_secret' && isSecretReady)) &&
-        store.sliceProgress > 0.02 &&
-        store.sliceProgress < 0.99;
-      sliceSparkRef.current.visible = slicing;
-      if (slicing) {
-        const activeGroup = store.stage === 'inspect_open' ? openEnvRef.current : secretEnvRef.current;
-        if (activeGroup) {
-          const sx = THREE.MathUtils.lerp(-0.82, 0.82, store.sliceProgress) * activeGroup.scale.x;
-          sliceSparkRef.current.position.set(
-            activeGroup.position.x + sx,
-            activeGroup.position.y + 0.03 * activeGroup.scale.y,
-            activeGroup.position.z + 0.14,
-          );
-          sliceSparkRef.current.scale.setScalar(0.85 + Math.sin(ct * 35) * 0.25);
-        }
-      }
-    }
-
-    // 火漆碎裂 3D 晶屑
-    if (waxShardsRef.current) {
-      const age = sealBurstAgeRef.current;
-      const active = age >= 0 && age < 1.6;
-      waxShardsRef.current.visible = active;
-      if (active) {
-        for (let i = 0; i < WAX_SHARD_COUNT; i += 1) {
-          const s = waxShardSeeds[i];
-          if (age >= s.life) {
-            scratchScale.set(0, 0, 0);
-            scratchMat.compose(scratchPos.set(0, -999, 0), scratchQuat.identity(), scratchScale);
-            waxShardsRef.current.setMatrixAt(i, scratchMat);
-            continue;
-          }
-          const fade = 1 - age / s.life;
-          scratchPos.set(
-            sealOriginRef.current.x + s.vx * age,
-            sealOriginRef.current.y + s.vy * age - 3.6 * age * age,
-            sealOriginRef.current.z + s.vz * age,
-          );
-          scratchEuler.set(s.rx * age, s.ry * age, s.rx * 0.5 * age);
-          scratchQuat.setFromEuler(scratchEuler);
-          scratchScale.setScalar(s.size * fade);
-          scratchMat.compose(scratchPos, scratchQuat, scratchScale);
-          waxShardsRef.current.setMatrixAt(i, scratchMat);
-        }
-        waxShardsRef.current.instanceMatrix.needsUpdate = true;
-      }
     }
 
     // 星链崩断星海碎钻
@@ -1802,24 +2612,42 @@ function FloatingEnvelopes3D({
     if (stage === 'choose' || stage === 'intro') {
       const alreadyUnsealed = target === 'open' ? openUnsealed : secretUnsealed;
       if (alreadyUnsealed && (target === 'open' || isSecretReady)) {
-        // 已拆封信封再次点击：触发 3D 信纸从信封口跃出动画再展平在信封前方！
         triggerLetterJump(target);
         setStage(target === 'open' ? 'reading_open' : 'reading_secret');
       } else {
         setStage(target === 'open' ? 'inspect_open' : 'inspect_secret');
       }
+      return;
+    }
+
+    // 关键交互升级：在启封近景态下，直接点击 3D 信封 / 蜡封本体即刻唤醒 16 块蜡封爆裂解体！
+    if (stage === 'inspect_open' && target === 'open' && !openUnsealed && !unsealSeqRef.current.active) {
+      triggerSealShatter('open');
+    } else if (
+      stage === 'inspect_secret' &&
+      target === 'secret' &&
+      isSecretReady &&
+      !secretUnsealed &&
+      !unsealSeqRef.current.active
+    ) {
+      triggerSealShatter('secret');
     }
   };
 
+  const canHoverPointer = (target: 'open' | 'secret') =>
+    stage === 'choose' ||
+    (stage === 'inspect_open' && target === 'open' && !openUnsealed) ||
+    (stage === 'inspect_secret' && target === 'secret' && isSecretReady && !secretUnsealed);
+
   return (
     <group>
-      {/* 1. 暖红烫金实体信封（公开信：金箔滚边三角盖 + 星图内衬 + 有机可撕裂酒红蜡封） */}
+      {/* 1. 暖红烫金实体信封（公开信：16 块立体酒红蜡封 + 星图内衬 + 星辉启封微章） */}
       <group
         ref={openEnvRef}
         onClick={handleClickEnvelope('open')}
         onPointerOver={(e) => {
           e.stopPropagation();
-          if (stage === 'choose') document.body.style.cursor = 'pointer';
+          if (canHoverPointer('open')) document.body.style.cursor = 'pointer';
         }}
         onPointerOut={() => {
           document.body.style.cursor = '';
@@ -1838,52 +2666,98 @@ function FloatingEnvelopes3D({
           />
         </mesh>
 
-        {/* 信封三角开口内部鎏金星图内衬（闭合时 100% 藏于三角盖下，掀盖瞬间华丽展露！） */}
         <mesh geometry={flapLiningGeo} position={[0, 0.56, 0.0245]}>
           <meshStandardMaterial map={openLiningTex} roughness={0.45} metalness={0.28} />
         </mesh>
 
-        {/* 仅在抽信跃出瞬间滑出的 3D 暖金信笺 */}
+        {/* 掀开信封盖时自袋口升起的柔金光辉 */}
+        <sprite ref={openPocketGlowRef} position={[0, 0.48, 0.045]} visible={false}>
+          <spriteMaterial
+            map={haloTex}
+            color="#FFE6A4"
+            transparent
+            opacity={0.78}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </sprite>
+
+        {/* 物理跃出信笺 */}
         <mesh ref={openJumpSheetRef} visible={false}>
           <boxGeometry args={[1.46, 0.96, 0.014]} />
           <meshStandardMaterial
             color="#FFF8E6"
             emissive="#FFD584"
-            emissiveIntensity={0.7}
+            emissiveIntensity={0.72}
             roughness={0.42}
             toneMapped={false}
           />
         </mesh>
 
-        {/* 粘在信封身上的有机酒红蜡封下半片（撕裂后作为真实残蜡保留） */}
-        <group ref={openWaxLowerRef} position={[0, 0.02, 0.036]}>
-          <mesh geometry={splitWaxGeos.lowerGeo}>
-            <meshPhysicalMaterial
-              map={openWaxTex.map}
-              bumpMap={openWaxTex.bumpMap}
-              bumpScale={0.022}
-              metalness={0.14}
-              roughness={0.34}
-              clearcoat={0.58}
-              clearcoatRoughness={0.3}
+        {/* 拆封后干净的烫金星辉微章（告别残缺半块蜡） */}
+        <group ref={openUnsealedCrestRef} position={[0, 0.02, 0.044]} visible={false}>
+          <mesh>
+            <ringGeometry args={[0.105, 0.12, 32]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#FFE5A0').multiplyScalar(1.35)}
+              transparent
+              opacity={0.52}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          <mesh rotation={[0, 0, Math.PI / 4]}>
+            <octahedronGeometry args={[0.042, 0]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#FFF4D0').multiplyScalar(1.6)}
+              transparent
+              opacity={0.78}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
             />
           </mesh>
         </group>
 
-        {/* 蜡封撕裂时的炽金微光裂纹线 */}
-        <mesh ref={openTearGlowRef} position={[0, 0.02, 0.068]} visible={false}>
-          <planeGeometry args={[0.42, 0.024]} />
-          <meshBasicMaterial
-            color={new THREE.Color('#FFE8A6').multiplyScalar(2.1)}
-            transparent
-            opacity={0.92}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            toneMapped={false}
-          />
-        </mesh>
+        {/* 16 块真 3D 立体可爆裂酒红蜡封 + 蛛网金纹裂隙 + 聚能收缩金环 */}
+        <group position={[0, 0.02, 0.036]}>
+          {fracturedWax.pieces.map((piece, idx) => (
+            <mesh
+              key={`open-wax-piece-${idx}`}
+              ref={(el) => {
+                openWaxPiecesRef.current[idx] = el;
+              }}
+              geometry={piece.geo}
+              material={openWaxMat}
+            />
+          ))}
+          <sprite ref={openCrackGlowRef} position={[0, 0, 0.042]} visible={false}>
+            <spriteMaterial
+              map={crackTex}
+              color="#FFF0B8"
+              transparent
+              opacity={0}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </sprite>
+          <mesh ref={openChargeRingRef} position={[0, 0, 0.045]} visible={false}>
+            <ringGeometry args={[0.245, 0.27, 48]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#FFE8A6').multiplyScalar(1.85)}
+              transparent
+              opacity={0.5}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+        </group>
 
-        {/* 可翻开 3D 铰链信封盖（金箔双滚边 + 纸纹 + 星图内衬背面 + 可撕离蜡封上半片） */}
+        {/* 可翻开 3D 铰链三角信封盖 */}
         <group ref={openFlapRef} position={[0, 0.56, 0.026]}>
           <mesh geometry={flapGeo}>
             <meshPhysicalMaterial
@@ -1896,34 +2770,19 @@ function FloatingEnvelopes3D({
               clearcoatRoughness={0.24}
             />
           </mesh>
-          {/* 三角盖内面鎏金星图内衬 */}
           <mesh geometry={flapLiningGeo} position={[0, 0, -0.014]} rotation={[0, Math.PI, 0]}>
             <meshStandardMaterial map={openLiningTex} roughness={0.42} metalness={0.3} />
           </mesh>
-          {/* 有机酒红蜡封上半片（随撕开进度翘起分离！） */}
-          <group ref={openWaxUpperRef} position={[0, -0.54, 0.01]}>
-            <mesh geometry={splitWaxGeos.upperGeo}>
-              <meshPhysicalMaterial
-                map={openWaxTex.map}
-                bumpMap={openWaxTex.bumpMap}
-                bumpScale={0.022}
-                metalness={0.14}
-                roughness={0.34}
-                clearcoat={0.58}
-                clearcoatRoughness={0.3}
-              />
-            </mesh>
-          </group>
         </group>
       </group>
 
-      {/* 2. 午夜蓝银实体星封（零点密信：银金滚边三角盖 + 星空内衬 + 深海蓝金有机蜡封） */}
+      {/* 2. 午夜蓝银实体星封（零点密信：16 块深海蓝金蜡封 + 星空内衬 + 星辉启封微章） */}
       <group
         ref={secretEnvRef}
         onClick={handleClickEnvelope('secret')}
         onPointerOver={(e) => {
           e.stopPropagation();
-          if (stage === 'choose') document.body.style.cursor = 'pointer';
+          if (canHoverPointer('secret')) document.body.style.cursor = 'pointer';
         }}
         onPointerOut={() => {
           document.body.style.cursor = '';
@@ -1946,42 +2805,88 @@ function FloatingEnvelopes3D({
           <meshStandardMaterial map={secretLiningTex} roughness={0.42} metalness={0.32} />
         </mesh>
 
+        <sprite ref={secretPocketGlowRef} position={[0, 0.48, 0.045]} visible={false}>
+          <spriteMaterial
+            map={haloTex}
+            color="#A8D4FF"
+            transparent
+            opacity={0.78}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </sprite>
+
         <mesh ref={secretJumpSheetRef} visible={false}>
           <boxGeometry args={[1.46, 0.96, 0.014]} />
           <meshStandardMaterial
             color="#DCEAFF"
             emissive="#7EA8FF"
-            emissiveIntensity={0.72}
+            emissiveIntensity={0.74}
             roughness={0.4}
             toneMapped={false}
           />
         </mesh>
 
-        <group ref={secretWaxLowerRef} position={[0, 0.02, 0.036]}>
-          <mesh geometry={splitWaxGeos.lowerGeo}>
-            <meshPhysicalMaterial
-              map={secretWaxTex.map}
-              bumpMap={secretWaxTex.bumpMap}
-              bumpScale={0.022}
-              metalness={0.18}
-              roughness={0.32}
-              clearcoat={0.6}
-              clearcoatRoughness={0.28}
+        <group ref={secretUnsealedCrestRef} position={[0, 0.02, 0.044]} visible={false}>
+          <mesh>
+            <ringGeometry args={[0.105, 0.12, 32]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#B8DCFF').multiplyScalar(1.38)}
+              transparent
+              opacity={0.55}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          <mesh rotation={[0, 0, Math.PI / 4]}>
+            <octahedronGeometry args={[0.042, 0]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#E2F2FF').multiplyScalar(1.65)}
+              transparent
+              opacity={0.82}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
             />
           </mesh>
         </group>
 
-        <mesh ref={secretTearGlowRef} position={[0, 0.02, 0.068]} visible={false}>
-          <planeGeometry args={[0.42, 0.024]} />
-          <meshBasicMaterial
-            color={new THREE.Color('#C8E4FF').multiplyScalar(2.1)}
-            transparent
-            opacity={0.92}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            toneMapped={false}
-          />
-        </mesh>
+        <group position={[0, 0.02, 0.036]}>
+          {fracturedWax.pieces.map((piece, idx) => (
+            <mesh
+              key={`secret-wax-piece-${idx}`}
+              ref={(el) => {
+                secretWaxPiecesRef.current[idx] = el;
+              }}
+              geometry={piece.geo}
+              material={secretWaxMat}
+            />
+          ))}
+          <sprite ref={secretCrackGlowRef} position={[0, 0, 0.042]} visible={false}>
+            <spriteMaterial
+              map={crackTex}
+              color="#C4E6FF"
+              transparent
+              opacity={0}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </sprite>
+          <mesh ref={secretChargeRingRef} position={[0, 0, 0.045]} visible={false}>
+            <ringGeometry args={[0.245, 0.27, 48]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#B8E0FF').multiplyScalar(1.85)}
+              transparent
+              opacity={0.5}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+        </group>
 
         <group ref={secretFlapRef} position={[0, 0.56, 0.026]}>
           <mesh geometry={flapGeo}>
@@ -1998,19 +2903,6 @@ function FloatingEnvelopes3D({
           <mesh geometry={flapLiningGeo} position={[0, 0, -0.014]} rotation={[0, Math.PI, 0]}>
             <meshStandardMaterial map={secretLiningTex} roughness={0.4} metalness={0.32} />
           </mesh>
-          <group ref={secretWaxUpperRef} position={[0, -0.54, 0.01]}>
-            <mesh geometry={splitWaxGeos.upperGeo}>
-              <meshPhysicalMaterial
-                map={secretWaxTex.map}
-                bumpMap={secretWaxTex.bumpMap}
-                bumpScale={0.022}
-                metalness={0.18}
-                roughness={0.32}
-                clearcoat={0.6}
-                clearcoatRoughness={0.28}
-              />
-            </mesh>
-          </group>
         </group>
 
         {/* 未解锁时精准贴合对角线的金色星尘细链 + 八角星辰徽章锁 */}
@@ -2065,28 +2957,28 @@ function FloatingEnvelopes3D({
         ) : null}
       </group>
 
-      {/* 指尖划封口金火花光球 */}
-      <group ref={sliceSparkRef} visible={false}>
-        <sprite scale={[0.95, 0.95, 1]}>
-          <spriteMaterial
-            map={haloTex}
-            color="#FFF4C8"
-            transparent
-            opacity={0.96}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-            toneMapped={false}
-          />
-        </sprite>
-        <pointLight color="#FFE39C" intensity={4.5} distance={4.5} decay={2} />
-      </group>
+      {/* 蜡封爆裂瞬间横向电影眩光 */}
+      <sprite ref={waxExplosionFlareRef} visible={false}>
+        <spriteMaterial
+          map={flareTex}
+          color="#FFF3CC"
+          transparent
+          opacity={0}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </sprite>
 
+      {/* 120 粒蜡封爆裂炽金火星 */}
       <instancedMesh
-        ref={waxShardsRef}
-        args={[waxShardGeo, waxShardMat, WAX_SHARD_COUNT]}
+        ref={explosionSparksRef}
+        args={[sparkGeo, sparkMat, EXPLOSION_SPARK_COUNT]}
         frustumCulled={false}
         visible={false}
       />
+
+      {/* 星链崩断碎钻 */}
       <instancedMesh
         ref={chainShardsRef}
         args={[chainShardGeo, chainShardMat, CHAIN_SHARD_COUNT]}
@@ -2098,7 +2990,7 @@ function FloatingEnvelopes3D({
 }
 
 /* ------------------------------------------------------------------ */
-/* 5. 签收起飞折纸星鸽纸飞机 & 投递 2027 回信弧线入箱                     */
+/* 7. 签收起飞折纸星鸽纸飞机 & 投递 2027 回信三段物理动画                  */
 /* ------------------------------------------------------------------ */
 
 function OrigamiStarPlane3D({ paperPlaneToken }: { paperPlaneToken: number }) {
@@ -2227,7 +3119,7 @@ function ReplyFlightEnvelope3D({ replyDeliverToken }: { replyDeliverToken: numbe
   const flapTex = useMemo(() => createEnvelopeFlapTexture('open'), []);
   const liningTex = useMemo(() => createEnvelopeLiningTexture('open'), []);
   const waxTex = useMemo(() => createWaxSealTextures('open'), []);
-  const splitWax = useMemo(createSplitWaxSealGeometries, []);
+  const fracturedWax = useMemo(createFracturedWaxGeometries, []);
   const haloTex = useMemo(createLuxuryStarHaloTexture, []);
 
   const flapGeo = useMemo(() => {
@@ -2262,13 +3154,12 @@ function ReplyFlightEnvelope3D({ replyDeliverToken }: { replyDeliverToken: numbe
       liningTex.dispose();
       waxTex.map.dispose();
       waxTex.bumpMap.dispose();
-      splitWax.upperGeo.dispose();
-      splitWax.lowerGeo.dispose();
-      splitWax.fullGeo.dispose();
+      fracturedWax.pieces.forEach((p) => p.geo.dispose());
+      fracturedWax.fullGeo.dispose();
       haloTex.dispose();
       flapGeo.dispose();
     };
-  }, [envTex, flapTex, liningTex, waxTex, splitWax, haloTex, flapGeo]);
+  }, [envTex, flapTex, liningTex, waxTex, fracturedWax, haloTex, flapGeo]);
 
   useFrame((_, delta) => {
     const safeDt = Math.min(delta, 0.05);
@@ -2276,10 +3167,6 @@ function ReplyFlightEnvelope3D({ replyDeliverToken }: { replyDeliverToken: numbe
       lastTokenRef.current = replyDeliverToken;
       ageRef.current = 0;
     }
-    // 三段完整物理投递（总长 2.15s）：
-    // 0.00–0.68s：象牙回信纸竖直滑入敞开的 3D 信封；
-    // 0.68–1.28s：信封盖缓缓合拢 + 有机酒红蜡封「咚」地盖章落印；
-    // 1.28–2.15s：封好口的 3D 回信信封翻转半圈，划着弧线精准飞入精雕邮筒投信口！
     if (ageRef.current < 0 || ageRef.current > 2.18) {
       if (rootRef.current) rootRef.current.visible = false;
       return;
@@ -2311,7 +3198,6 @@ function ReplyFlightEnvelope3D({ replyDeliverToken }: { replyDeliverToken: numbe
       }
     }
 
-    // Beat 1：象牙回信纸滑入敞开信封口袋
     if (letterRef.current) {
       const showSheet = t < 0.78;
       letterRef.current.visible = showSheet;
@@ -2322,13 +3208,11 @@ function ReplyFlightEnvelope3D({ replyDeliverToken }: { replyDeliverToken: numbe
       }
     }
 
-    // Beat 2：信封盖缓缓合上（-2.4 -> 0）
     if (flapRef.current) {
       const closeP = easeInOutCubic(clamp01((t - 0.68) / 0.36));
       flapRef.current.rotation.x = THREE.MathUtils.lerp(-2.4, 0, closeP);
     }
 
-    // Beat 2 后半：有机红金蜡封「咚」地压印封口
     if (waxRef.current) {
       const showWax = t >= 0.96;
       waxRef.current.visible = showWax;
@@ -2360,19 +3244,16 @@ function ReplyFlightEnvelope3D({ replyDeliverToken }: { replyDeliverToken: numbe
         <planeGeometry args={[1.56, 0.54]} />
         <meshStandardMaterial map={liningTex} roughness={0.42} metalness={0.28} />
       </mesh>
-      {/* 滑入信封的暖象牙回信纸 */}
       <mesh ref={letterRef} position={[0, 1.2, 0.025]}>
         <boxGeometry args={[1.48, 0.96, 0.014]} />
         <meshStandardMaterial color="#FFF9EA" emissive="#FFE0A0" emissiveIntensity={0.42} roughness={0.5} />
       </mesh>
-      {/* 可合拢三角盖 */}
       <group ref={flapRef} position={[0, 0.56, 0.026]}>
         <mesh geometry={flapGeo}>
           <meshPhysicalMaterial map={flapTex} metalness={0.32} roughness={0.32} clearcoat={0.58} />
         </mesh>
       </group>
-      {/* 压印封口的有机蜡封 */}
-      <mesh ref={waxRef} geometry={splitWax.fullGeo} position={[0, 0.02, 0.038]} visible={false}>
+      <mesh ref={waxRef} geometry={fracturedWax.fullGeo} position={[0, 0.02, 0.038]} visible={false}>
         <meshPhysicalMaterial
           map={waxTex.map}
           bumpMap={waxTex.bumpMap}
@@ -2399,7 +3280,7 @@ function ReplyFlightEnvelope3D({ replyDeliverToken }: { replyDeliverToken: numbe
 }
 
 /* ------------------------------------------------------------------ */
-/* 6. 全宽高比自适应电影运镜（流星下摇追踪 → 螺旋出信拉远 → 托信阅读）     */
+/* 8. 4.2s 电影大片运镜 + 0.16s 爆裂触感微震 + 全宽高比防裁切自适应         */
 /* ------------------------------------------------------------------ */
 
 function PostboxCameraRig({
@@ -2412,6 +3293,11 @@ function PostboxCameraRig({
   const desiredTarget = useMemo(() => new THREE.Vector3(), []);
   const initializedRef = useRef(false);
   const replayToken = usePostboxTheaterStore((s) => s.replayToken);
+  const cameraShakeToken = usePostboxTheaterStore((s) => s.cameraShakeToken);
+
+  const lastShakeTokenRef = useRef(cameraShakeToken);
+  const shakeAgeRef = useRef(-1);
+  const shakeStrengthRef = useRef(0.09);
 
   useEffect(() => {
     initializedRef.current = false;
@@ -2421,16 +3307,35 @@ function PostboxCameraRig({
     const safeDt = Math.min(delta, 0.05);
     const t = elapsedRef.current;
     const ct = state.clock.elapsedTime;
-    const stage: PostboxStage = usePostboxTheaterStore.getState().stage;
+    const store = usePostboxTheaterStore.getState();
+    const stage: PostboxStage = store.stage;
 
-    // 数学精确反推安全观测距离：无论竖屏 / 正方形分屏 / 宽屏，100% 完整框住信封与精雕邮筒！
+    if (cameraShakeToken !== lastShakeTokenRef.current) {
+      lastShakeTokenRef.current = cameraShakeToken;
+      shakeAgeRef.current = 0;
+      shakeStrengthRef.current = store.cameraShakeStrength;
+    }
+    let shakeX = 0;
+    let shakeY = 0;
+    if (shakeAgeRef.current >= 0) {
+      shakeAgeRef.current += safeDt;
+      if (shakeAgeRef.current < 0.22) {
+        const decay = 1 - shakeAgeRef.current / 0.22;
+        const amp = shakeStrengthRef.current * decay * decay;
+        shakeX = Math.sin(shakeAgeRef.current * 92) * amp;
+        shakeY = Math.cos(shakeAgeRef.current * 78) * amp * 0.8;
+      } else {
+        shakeAgeRef.current = -1;
+      }
+    }
+
     const aspect = Math.max(0.42, state.size.width / Math.max(1, state.size.height));
     const useStacked = aspect < 1.15;
     const targetFov = useStacked ? 45 : 42;
     const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(targetFov * 0.5));
     const requiredHalfW = useStacked ? 1.38 : 2.38;
     const safeChooseZ = Math.max(
-      useStacked ? 6.9 : 5.9,
+      useStacked ? 6.95 : 6.0,
       requiredHalfW / (tanHalfFov * aspect) + 1.55,
     );
     const safeInspectZ = Math.max(5.2, 1.18 / (tanHalfFov * aspect) + 2.25);
@@ -2440,40 +3345,41 @@ function PostboxCameraRig({
 
     if (stage === 'intro') {
       if (t < INTRO_IMPACT_T) {
-        // 0.0–0.92s：仰望北极星与极光，追拍发光流星折纸信使俯冲砸进邮筒！
+        // 0.0–1.32s：低机位史诗仰望 3,600 粒星辉门扉点燃，并俯追北极星极光圣柱直击邮筒！
         const p = easeInOutCubic(clamp01(t / INTRO_IMPACT_T));
         desiredPos.set(
-          THREE.MathUtils.lerp(0.85, 0.15, p),
-          THREE.MathUtils.lerp(1.4, -0.35, p),
-          THREE.MathUtils.lerp(5.2, 4.6, p),
+          THREE.MathUtils.lerp(-1.45, -0.35, p),
+          THREE.MathUtils.lerp(-1.35, -0.45, p),
+          THREE.MathUtils.lerp(4.4, 4.95, p),
         );
         desiredTarget.set(
-          THREE.MathUtils.lerp(1.4, 0, p),
-          THREE.MathUtils.lerp(3.2, MAIL_SLOT_WORLD.y, p),
-          THREE.MathUtils.lerp(-4.8, MAIL_SLOT_WORLD.z, p),
+          THREE.MathUtils.lerp(0.45, 0, p),
+          THREE.MathUtils.lerp(3.65, MAIL_SLOT_WORLD.y + 0.15, p),
+          THREE.MathUtils.lerp(-4.2, MAIL_SLOT_WORLD.z, p),
         );
       } else {
-        // 0.92–2.95s：随螺旋金带托起两封信封平滑拉远至完美英雄全景
+        // 1.32–4.20s：电影环绕弧线拉远（扫过鎏金与蜡封反光）并优雅停驻英雄全景
         const p = easeInOutCubic(clamp01((t - INTRO_IMPACT_T) / (INTRO_DURATION - INTRO_IMPACT_T)));
+        const orbitAngle = (1 - p) * -0.38 + Math.sin(p * Math.PI) * 0.22;
+        const radius = THREE.MathUtils.lerp(5.2, safeChooseZ, p);
         desiredPos.set(
-          THREE.MathUtils.lerp(0.15, 0, p),
-          THREE.MathUtils.lerp(-0.35, 0.32, p),
-          THREE.MathUtils.lerp(4.6, safeChooseZ, p),
+          Math.sin(orbitAngle) * radius,
+          THREE.MathUtils.lerp(-0.45, 0.34, p),
+          Math.cos(orbitAngle) * radius,
         );
         desiredTarget.set(
           0,
-          THREE.MathUtils.lerp(MAIL_SLOT_WORLD.y, 0.15, p),
+          THREE.MathUtils.lerp(MAIL_SLOT_WORLD.y + 0.15, 0.15, p),
           THREE.MathUtils.lerp(MAIL_SLOT_WORLD.z, 0.1, p),
         );
       }
     } else if (stage === 'choose') {
-      desiredPos.set(breatheX, 0.32 + breatheY, safeChooseZ);
+      desiredPos.set(breatheX, 0.34 + breatheY, safeChooseZ);
       desiredTarget.set(0, 0.15, 0.1);
     } else if (stage === 'inspect_open' || stage === 'inspect_secret') {
       desiredPos.set(breatheX * 0.5, 0.44 + breatheY * 0.4, safeInspectZ);
       desiredTarget.set(0, 0.48, 2.2);
     } else if (stage === 'reading_open' || stage === 'reading_secret') {
-      // 读信机位：正中温柔托住下方的敞开 3D 信封，让高定信纸浮于其正前方
       desiredPos.set(breatheX * 0.6, 0.28 + breatheY * 0.5, Math.max(6.4, safeChooseZ * 0.88));
       desiredTarget.set(0, -0.15, 0.8);
     } else if (stage === 'reply') {
@@ -2492,8 +3398,11 @@ function PostboxCameraRig({
       return;
     }
 
-    const alpha = 1 - Math.exp(-4.6 * safeDt);
+    const alpha = 1 - Math.exp(-4.8 * safeDt);
     camera.position.lerp(desiredPos, alpha);
+    camera.position.x += shakeX;
+    camera.position.y += shakeY;
+
     if (camera instanceof THREE.PerspectiveCamera && Math.abs(camera.fov - targetFov) > 0.05) {
       camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 4.5, safeDt);
       camera.updateProjectionMatrix();
@@ -2547,9 +3456,11 @@ export default function PostboxStage3D() {
     <group>
       <ambientLight intensity={0.58} color="#C8D8FA" />
       <directionalLight position={[4, 7, 9]} intensity={1.5} color="#FFF3DF" />
-      <directionalLight position={[-6, 5, -4]} intensity={0.68} color="#A6CAFF" />
+      <directionalLight position={[-6, 5, -4]} intensity={0.7} color="#A6CAFF" />
 
       <PolarSkyDome themeId="sakura" scatterRef={zeroScatterRef} />
+      <StarlightPortalArch3D elapsedRef={elapsedRef} />
+      <AuroraMailStream3D />
       <PolarPostAtmosphere3D />
       <SculptedPostboxHero3D elapsedRef={elapsedRef} replyDeliverToken={replyDeliverToken} />
       <IntroStarMessenger3D elapsedRef={elapsedRef} />

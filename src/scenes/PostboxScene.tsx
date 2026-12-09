@@ -1,15 +1,10 @@
 /**
- * 📮 3D 午夜极光信笺驿站交互层 v2（叠加于 `PostboxStage3D` 上方）。
+ * 📮 3D 午夜极光信笺驿站交互层 v4（叠加于 `PostboxStage3D` 上方）。
  *
- * - 开场 2.95s 极简旁白观赏流星折纸信使扎入精雕邮筒 + 螺旋金丝出信；
- * - 选信态：轻点空中 3D 鎏金信封或底部胶囊选中公开信 / 零点密信；
- * - 拆封态：指尖沿封口金线「一划拆封」碎裂 3D 火漆 + 3D 信封盖翻开 + 内部信笺物理跃出；
- * - 读信态：**跃出式标准高定祝福信纸**悬浮定格于敞开的 3D 信封正前方：
- *   - 公开信采用「暖金象牙羊皮信笺」（暖白纸底 + 深棕墨字 + 香槟金双框花枝角饰 + 右上角 2027 纪念邮票邮戳）；
- *   - 密信采用「午夜星绒鎏金绢纸」（深蓝星绢 + 月光银墨 + 银金星座花纹 + 极光晕染）；
- *   - 标准书信排版：左上角正式称呼（`亲爱的小满：`）、一纸完整正文（带可点击金光彩蛋批注）、
- *     右下角正式落款 + 日期 + 盖章红金邮戳；
- *   - 随指尖/鼠标轻移产生细腻 3D 卡片微倾与纸面烫金扫光（Foil Sheen），收起时优雅折回信封！
+ * - 开场 4.2s 2.35:1 电影黑边大片开场：北极星辉门扉点燃 → 极光圣柱直击邮筒 → 螺旋金带托信升空；
+ * - 启封交互彻底告别划动横线：轻点 3D 蜡封或底部呼吸微光按钮 → 蛛网龟裂蓄力 → 16 块真 3D 蜡封爆裂星散 → 掀盖跃纸；
+ * - 读信态：跃出式标准高定祝福信纸悬浮于敞开 3D 信封正前方，点击金光词的批注通过 CSS bottom/top 精确锚定在文字上方 14px，100% 零遮挡；
+ * - 回信态：同款象牙祝福信纸 + 4 枚可选心情邮戳 + 可编辑落款，投递时演绎 3D 装封盖蜡入筒，并异步调用 FastAPI 后端 (`backend/`) 发送 QQ 邮箱高定 HTML 祝福信纸！
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -17,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
+  Flame,
   KeyRound,
   Mail,
   RotateCcw,
@@ -25,9 +21,9 @@ import {
   Stamp,
   X,
 } from 'lucide-react';
+import { sendPostboxReplyEmailApi } from '../api/postboxMailClient';
 import {
   playChainBreakSfx,
-  playEnvelopeSliceTickSfx,
   playPostboxIntroSfx,
   playReplyDropSfx,
   playStampReceiptAndPlaneSfx,
@@ -63,6 +59,13 @@ const LETTER_ANNOTATIONS: ReadonlyArray<{ phrase: string; note: string }> = [
     note: '电费我全包了，随时登岛，随时都亮着。',
   },
 ];
+
+const REPLY_MOOD_STAMPS = [
+  '🎄 平安夜心情',
+  '🎆 跨年许愿',
+  '🍲 约饭暗号',
+  '✨ 悄悄话',
+] as const;
 
 function formatDateBadge(ms = Date.now()): string {
   const d = new Date(ms);
@@ -113,11 +116,12 @@ interface FloatingAnnotation {
   phrase: string;
   note: string;
   anchorX: number;
-  anchorY: number;
+  rectTop: number;
+  rectBottom: number;
   placeBelow: boolean;
 }
 
-/** 将段落中的彩蛋关键词渲染为微微泛金光的可点击批注词，点击时精确上报屏幕位置。 */
+/** 将段落中的彩蛋关键词渲染为微微泛金光的可点击批注词，精确上报上下边界坐标。 */
 function AnnotatedParagraph({
   text,
   isLightPaper,
@@ -146,12 +150,13 @@ function AnnotatedParagraph({
         onClick={(e) => {
           e.stopPropagation();
           const rect = e.currentTarget.getBoundingClientRect();
-          const placeBelow = rect.top < 175;
+          const placeBelow = rect.top < 148;
           onSelectAnnotation({
             phrase: match.phrase,
             note: match.note,
             anchorX: rect.left + rect.width / 2,
-            anchorY: placeBelow ? rect.bottom + 10 : rect.top - 10,
+            rectTop: rect.top,
+            rectBottom: rect.bottom,
             placeBelow,
           });
         }}
@@ -170,114 +175,6 @@ function AnnotatedParagraph({
       </button>
       {after}
     </span>
-  );
-}
-
-/** 触感式「沿金线一划撕开蜡封」滑轨组件。 */
-function SwipeToUnsealBar({
-  variant,
-  onComplete,
-}: {
-  variant: 'open' | 'secret';
-  onComplete: (initialSlice: number) => void;
-}) {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const draggingRef = useRef(false);
-  const completedRef = useRef(false);
-  const lastTickRef = useRef(0);
-  const sliceProgress = usePostboxTheaterStore((s) => s.sliceProgress);
-  const setSliceProgress = usePostboxTheaterStore((s) => s.setSliceProgress);
-
-  const updateFromClientX = (clientX: number) => {
-    const track = trackRef.current;
-    if (!track || completedRef.current) return;
-    const rect = track.getBoundingClientRect();
-    const raw = (clientX - rect.left - 24) / Math.max(1, rect.width - 48);
-    const p = Math.max(0, Math.min(1, raw));
-    setSliceProgress(p);
-
-    if (Math.abs(p - lastTickRef.current) >= 0.14) {
-      lastTickRef.current = p;
-      playEnvelopeSliceTickSfx(p);
-    }
-
-    if (p >= 0.84) {
-      completedRef.current = true;
-      draggingRef.current = false;
-      setSliceProgress(1);
-      onComplete(0.84);
-    }
-  };
-
-  return (
-    <div className="flex w-full flex-col items-center gap-2.5">
-      <div
-        ref={trackRef}
-        onPointerDown={(e) => {
-          if (completedRef.current) return;
-          e.currentTarget.setPointerCapture(e.pointerId);
-          draggingRef.current = true;
-          updateFromClientX(e.clientX);
-        }}
-        onPointerMove={(e) => {
-          if (!draggingRef.current) return;
-          updateFromClientX(e.clientX);
-        }}
-        onPointerUp={() => {
-          if (!completedRef.current) {
-            draggingRef.current = false;
-            setSliceProgress(0);
-          }
-        }}
-        onPointerCancel={() => {
-          if (!completedRef.current) {
-            draggingRef.current = false;
-            setSliceProgress(0);
-          }
-        }}
-        className={`relative flex h-12 w-full max-w-[310px] touch-none select-none items-center overflow-hidden rounded-full border p-1 shadow-[0_12px_34px_rgba(0,0,0,0.55)] backdrop-blur-2xl ${
-          variant === 'open'
-            ? 'border-amber-200/45 bg-black/52'
-            : 'border-sky-200/45 bg-black/52'
-        }`}
-      >
-        <div
-          className={`pointer-events-none absolute inset-y-0 left-0 rounded-full transition-[width] duration-75 ${
-            variant === 'open'
-              ? 'bg-gradient-to-r from-rose-500/45 via-amber-300/45 to-amber-200/60'
-              : 'bg-gradient-to-r from-indigo-500/45 via-sky-300/45 to-amber-200/55'
-          }`}
-          style={{ width: `${Math.max(12, sliceProgress * 100)}%` }}
-        />
-
-        <span className="pointer-events-none relative z-10 w-full text-center text-xs font-medium tracking-widest text-amber-100/90">
-          {sliceProgress > 0.15 ? '✦ 蜡封正在沿裂纹逐渐撕开…' : '沿金线向右一划 · 撕开蜡封 →'}
-        </span>
-
-        <div
-          style={{ left: `calc(${sliceProgress * 82}% + 4px)` }}
-          className={`pointer-events-none absolute top-1 z-20 flex h-10 w-10 items-center justify-center rounded-full border text-sm shadow-[0_0_20px_rgba(255,218,132,0.75)] ${
-            variant === 'open'
-              ? 'border-amber-100 bg-gradient-to-br from-[#FFE8A6] to-[#D97236] text-rose-950'
-              : 'border-sky-100 bg-gradient-to-br from-[#D6ECFF] to-[#4A76E8] text-slate-950'
-          }`}
-        >
-          ✦
-        </div>
-      </div>
-
-      <button
-        type="button"
-        onClick={() => {
-          if (completedRef.current) return;
-          completedRef.current = true;
-          onComplete(0);
-        }}
-        className="text-[0.68rem] tracking-wider text-slate-300/85 underline-offset-4 transition hover:text-amber-100 hover:underline"
-      >
-        或轻点这里直接撕开蜡封
-      </button>
-    </div>
   );
 }
 
@@ -308,7 +205,6 @@ function LuxuryStationeryCard({
   const [activeAnnotation, setActiveAnnotation] = useState<FloatingAnnotation | null>(null);
   const setMood = usePostboxTheaterStore((s) => s.setMood);
 
-  // 点击空白处收起就地悬浮批注
   useEffect(() => {
     if (!activeAnnotation) return;
     const onGlobalDown = () => setActiveAnnotation(null);
@@ -316,9 +212,11 @@ function LuxuryStationeryCard({
     return () => window.removeEventListener('pointerdown', onGlobalDown);
   }, [activeAnnotation]);
 
+  // 关键修复：使用 CSS `bottom = innerHeight - rectTop + 14`（而非 transform: translateY(-100%)），
+  // 彻底杜绝 Framer Motion `animate={{ y: 0 }}` 覆盖 transform 导致批注下移遮字的问题！
   const popoverCoords = useMemo(() => {
     if (!activeAnnotation || typeof window === 'undefined') return null;
-    const boxW = Math.min(276, window.innerWidth - 28);
+    const boxW = Math.min(278, window.innerWidth - 28);
     const clampedLeft = Math.max(
       14,
       Math.min(window.innerWidth - boxW - 14, activeAnnotation.anchorX - boxW / 2),
@@ -326,7 +224,8 @@ function LuxuryStationeryCard({
     const arrowLeft = Math.max(18, Math.min(boxW - 18, activeAnnotation.anchorX - clampedLeft));
     return {
       left: clampedLeft,
-      top: activeAnnotation.anchorY,
+      top: activeAnnotation.placeBelow ? activeAnnotation.rectBottom + 14 : undefined,
+      bottom: activeAnnotation.placeBelow ? undefined : window.innerHeight - activeAnnotation.rectTop + 14,
       width: boxW,
       arrowLeft,
       placeBelow: activeAnnotation.placeBelow,
@@ -359,7 +258,6 @@ function LuxuryStationeryCard({
       style={{ perspective: 1200 }}
       className="pointer-events-auto relative mx-auto flex w-full max-w-[430px] flex-col items-center gap-3"
     >
-      {/* 纸背后发散的柔和极光金芒光晕 */}
       <div
         aria-hidden="true"
         className={`pointer-events-none absolute -inset-4 -z-10 rounded-[2.2rem] blur-2xl ${
@@ -369,7 +267,6 @@ function LuxuryStationeryCard({
         }`}
       />
 
-      {/* 3D 微倾高定信纸本体 */}
       <motion.article
         onPointerMove={handlePointerMove}
         onPointerLeave={resetTilt}
@@ -381,7 +278,6 @@ function LuxuryStationeryCard({
             : 'border-[#A7C4FF]/45 bg-[linear-gradient(162deg,#16214A_0%,#0F1739_54%,#0A0F28_100%)] text-[#F1F5FF]'
         }`}
       >
-        {/* 实时跟随指尖的纸面烫金扫光（Foil Sheen） */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-10 transition-opacity duration-300"
@@ -392,7 +288,6 @@ function LuxuryStationeryCard({
           }}
         />
 
-        {/* 双层高定内嵌金箔线框 + 四角雕花 */}
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute inset-2.5 rounded-[0.95rem] border ${
@@ -404,7 +299,6 @@ function LuxuryStationeryCard({
         <FiligreeCorner className="absolute bottom-3.5 left-3.5 -rotate-90" stroke={cornerStroke} />
         <FiligreeCorner className="absolute bottom-3.5 right-3.5 rotate-180" stroke={cornerStroke} />
 
-        {/* 信纸可滚动内容区（隐藏原生滚动条，一纸完整呈现：左上角称呼 + 正文 + 右下角落款） */}
         <div
           onScroll={() => {
             if (activeAnnotation) setActiveAnnotation(null);
@@ -417,7 +311,6 @@ function LuxuryStationeryCard({
             backgroundPositionY: '18px',
           }}
         >
-          {/* 顶排：左上角收信人称呼 + 右上角 2027 复古邮票与邮戳 */}
           <div className="flex items-start justify-between gap-3">
             <div className="pt-1">
               <p
@@ -445,7 +338,6 @@ function LuxuryStationeryCard({
               />
             </div>
 
-            {/* 右上角精致邮票 + 圆形邮戳 */}
             <div className="relative flex shrink-0 items-center">
               <div
                 aria-hidden="true"
@@ -471,7 +363,6 @@ function LuxuryStationeryCard({
             </div>
           </div>
 
-          {/* 标准信纸正文：逐段柔和浮现（保留金光彩蛋批注互动） */}
           <div
             className={`mt-4 space-y-3.5 text-[0.84rem] leading-[2rem] tracking-[0.02em] ${
               isLight ? 'text-[#3F2622]' : 'text-[#EEF3FF]/95'
@@ -503,10 +394,9 @@ function LuxuryStationeryCard({
               isLight ? 'text-[#9B6B2F]/80' : 'text-amber-200/65'
             }`}
           >
-            ✦ 轻点信中带虚线的金光词，批注将在点击处就地浮现
+            ✦ 轻点信中带虚线的金光词，批注将在文字上方就地浮现
           </p>
 
-          {/* 右下角标准落款 + 写信日期 + 盖章红金签收邮戳 */}
           <div className="relative mt-5 flex items-end justify-between gap-2 pt-2">
             <div>
               <AnimatePresence>
@@ -551,32 +441,33 @@ function LuxuryStationeryCard({
         </div>
       </motion.article>
 
-      {/* 点击处就地悬浮手写批注便签（通过 Portal 挂载至 body，100% 摆脱 3D perspective 偏移，像素级紧贴点击词！） */}
+      {/* Portal 精准锚定批注：利用 CSS bottom/top 定位，完全不与 Framer Motion 的 y 动画冲突，绝不遮字！ */}
       {typeof document !== 'undefined'
         ? createPortal(
             <AnimatePresence>
               {activeAnnotation && popoverCoords ? (
                 <motion.div
                   key={`floating-note-${activeAnnotation.phrase}`}
+                  data-testid="floating-annotation-popover"
                   initial={{
                     opacity: 0,
-                    scale: 0.9,
+                    scale: 0.92,
                     y: popoverCoords.placeBelow ? -6 : 6,
                   }}
                   animate={{ opacity: 1, scale: 1, y: 0 }}
-                  exit={{ opacity: 0, scale: 0.92 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
                   transition={{ type: 'spring', stiffness: 380, damping: 24 }}
                   onPointerDown={(e) => e.stopPropagation()}
                   style={{
                     left: popoverCoords.left,
                     top: popoverCoords.top,
+                    bottom: popoverCoords.bottom,
                     width: popoverCoords.width,
-                    transform: popoverCoords.placeBelow ? 'none' : 'translateY(-100%)',
                   }}
                   className={`fixed z-[80] rounded-2xl border px-3.5 py-2.5 text-xs leading-5 shadow-[0_16px_42px_rgba(0,0,0,0.45)] backdrop-blur-xl ${
                     isLight
-                      ? 'border-[#D6A04B]/85 bg-[#FFF9E6]/96 text-[#5E2E1D]'
-                      : 'border-amber-200/55 bg-[#161D44]/95 text-amber-100'
+                      ? 'border-[#D6A04B]/85 bg-[#FFF9E6]/98 text-[#5E2E1D]'
+                      : 'border-amber-200/55 bg-[#161D44]/96 text-amber-100'
                   }`}
                 >
                   <span
@@ -610,7 +501,6 @@ function LuxuryStationeryCard({
           )
         : null}
 
-      {/* 信纸下方极简操作胶囊（保留下方敞开的 3D 信封作为实体底托视觉可见） */}
       <div className="flex flex-wrap items-center justify-center gap-2">
         <button
           type="button"
@@ -654,6 +544,8 @@ export default function PostboxScene() {
   const secretUnsealed = usePostboxTheaterStore((s) => s.secretUnsealed);
   const stampedOpen = usePostboxTheaterStore((s) => s.stampedOpen);
   const stampedSecret = usePostboxTheaterStore((s) => s.stampedSecret);
+  const sealShatterToken = usePostboxTheaterStore((s) => s.sealShatterToken);
+  const sealShatterTarget = usePostboxTheaterStore((s) => s.sealShatterTarget);
   const replies = usePostboxTheaterStore((s) => s.replies);
   const resetForEnter = usePostboxTheaterStore((s) => s.resetForEnter);
   const setStage = usePostboxTheaterStore((s) => s.setStage);
@@ -663,6 +555,7 @@ export default function PostboxScene() {
   const triggerChainShatter = usePostboxTheaterStore((s) => s.triggerChainShatter);
   const triggerStampAndPlane = usePostboxTheaterStore((s) => s.triggerStampAndPlane);
   const deliverReply = usePostboxTheaterStore((s) => s.deliverReply);
+  const markReplyEmailSent = usePostboxTheaterStore((s) => s.markReplyEmailSent);
 
   const [riddleInput, setRiddleInput] = useState('');
   const [riddleError, setRiddleError] = useState<string | null>(null);
@@ -671,12 +564,15 @@ export default function PostboxScene() {
   const [unsealPhaseText, setUnsealPhaseText] = useState<string | null>(null);
 
   const [replyText, setReplyText] = useState('');
+  const [replySenderName, setReplySenderName] = useState<string>(giftConfig.recipient.nickname);
+  const [replyMoodStamp, setReplyMoodStamp] = useState<string>(REPLY_MOOD_STAMPS[1]);
   const [replyDeliveringText, setReplyDeliveringText] = useState<string | null>(null);
   const [showSavedReplies, setShowSavedReplies] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const exitingRef = useRef(false);
   const timersRef = useRef<number[]>([]);
+  const handledSealTokenRef = useRef(sealShatterToken);
 
   const isSecretReady = secretUnlocked || demoMidnightMode || checkSecretUnlocked();
 
@@ -685,7 +581,7 @@ export default function PostboxScene() {
     timersRef.current = [];
   }, []);
 
-  const showToast = useCallback((msg: string, duration = 3800) => {
+  const showToast = useCallback((msg: string, duration = 4200) => {
     setToast(msg);
     const id = window.setTimeout(() => setToast(null), duration);
     timersRef.current.push(id);
@@ -696,6 +592,30 @@ export default function PostboxScene() {
     playPostboxIntroSfx();
     return clearTimers;
   }, [resetForEnter, clearTimers]);
+
+  // 统一监听 3D 蜡封爆裂信号（无论用户直接点 3D 蜡封还是点下方微光按钮，均 100% 同步音效、三段字幕与掀盖跃纸！）
+  useEffect(() => {
+    if (sealShatterToken === handledSealTokenRef.current) return;
+    handledSealTokenRef.current = sealShatterToken;
+
+    playWaxSealCrackSfx();
+    setUnsealPhaseText('✦ 蛛网金纹蔓延 · 蜡封正在蓄力裂解…');
+
+    const t1 = window.setTimeout(() => {
+      setUnsealPhaseText('✨ 蜡封轰然爆裂星散！');
+    }, 620);
+
+    const t2 = window.setTimeout(() => {
+      setUnsealPhaseText('✦ 信封缓缓打开 · 高定祝福信笺正跃出…');
+    }, 1140);
+
+    const t3 = window.setTimeout(() => {
+      setUnsealPhaseText(null);
+      setStage(sealShatterTarget === 'open' ? 'reading_open' : 'reading_secret');
+    }, 2020);
+
+    timersRef.current.push(t1, t2, t3);
+  }, [sealShatterToken, sealShatterTarget, setStage]);
 
   const handleExit = useCallback(() => {
     if (exitingRef.current) return;
@@ -727,25 +647,9 @@ export default function PostboxScene() {
     }
   };
 
-  const handleCompleteUnseal = (target: 'open' | 'secret', initialSlice = 0) => {
+  const handleTriggerWaxExplosion = (target: 'open' | 'secret') => {
     if (unsealPhaseText !== null) return;
-    playWaxSealCrackSfx();
-    triggerSealShatter(target, initialSlice);
-
-    // 精确同步 3D 两段式物理演绎：先撕开蜡封 → 再缓缓掀开信封盖 → 信纸跃出！
-    const tearMs = Math.round((1 - initialSlice) * 600 + 260);
-    setUnsealPhaseText('✦ 蜡封沿锯齿缓缓撕开…');
-
-    const id1 = window.setTimeout(() => {
-      setUnsealPhaseText('✦ 蜡封已启 · 信封盖正缓缓打开…');
-    }, tearMs);
-
-    const id2 = window.setTimeout(() => {
-      setUnsealPhaseText(null);
-      setStage(target === 'open' ? 'reading_open' : 'reading_secret');
-    }, tearMs + 820);
-
-    timersRef.current.push(id1, id2);
+    triggerSealShatter(target);
   };
 
   const handleVerifyRiddle = (e: React.FormEvent) => {
@@ -764,7 +668,7 @@ export default function PostboxScene() {
     playChainBreakSfx();
     triggerChainShatter();
     unlockSecret();
-    showToast('✦ 星尘锁链已绷断！现在可以划开蓝色火漆啦', 3600);
+    showToast('✦ 星尘锁链已绷断！轻点蓝色蜡封即可唤醒爆裂启封', 3600);
     const id = window.setTimeout(() => {
       setChainBreaking(false);
     }, 950);
@@ -781,12 +685,24 @@ export default function PostboxScene() {
     e.preventDefault();
     const cleaned = replyText.trim();
     if (!cleaned || replyDeliveringText !== null) return;
-    deliverReply(cleaned);
+    const finalSender = replySenderName.trim() || giftConfig.recipient.nickname;
+
+    const savedReply = deliverReply({
+      text: cleaned,
+      senderName: finalSender,
+      moodLabel: replyMoodStamp,
+    });
     playReplyDropSfx();
     setReplyText('');
     setShowSavedReplies(false);
 
-    // 三段同步字幕陪伴 3D「放入信封 → 盖蜡封口 → 投进邮筒」动画
+    // 异步并行投递至 FastAPI QQ 邮箱 SMTP 后端，零阻塞 3D 装封入筒物理动画！
+    const emailPromise = sendPostboxReplyEmailApi({
+      message: cleaned,
+      senderName: finalSender,
+      moodLabel: replyMoodStamp,
+    });
+
     setReplyDeliveringText('✉️ 正在把回信信纸放入 3D 鎏金信封…');
     const t1 = window.setTimeout(() => {
       setReplyDeliveringText('🔴 正在合拢信封盖并压印酒红蜡封…');
@@ -796,7 +712,16 @@ export default function PostboxScene() {
     }, 1300);
     const t3 = window.setTimeout(() => {
       setReplyDeliveringText(null);
-      showToast('📮 你的 2027 回信已稳稳落入极光邮筒，永久封存啦！', 4200);
+      void emailPromise.then((res) => {
+        if (res.sent) {
+          markReplyEmailSent(savedReply.id, true);
+          showToast('📮 回信已投进极光邮筒，并已化作鎏金星夜信纸送达 QQ 邮箱！', 5200);
+        } else if (!res.configured) {
+          showToast('📮 回信已永久封存在极光邮筒（配置 .env 后可同步推送 QQ 邮箱）', 4600);
+        } else {
+          showToast(`📮 回信已封存在本地邮筒（${res.reason ?? 'QQ 邮箱推送暂未连通'}）`, 4800);
+        }
+      });
     }, 2220);
     timersRef.current.push(t1, t2, t3);
   };
@@ -811,14 +736,31 @@ export default function PostboxScene() {
 
   const isStamped = readingTarget === 'open' ? stampedOpen : stampedSecret;
   const todayStamp = useMemo(() => formatDateBadge(), []);
+  const showLetterbox = stage === 'intro';
 
   return (
     <section
       aria-label="极光邮筒 3D 信笺驿站"
       className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between overflow-hidden text-slate-100"
     >
+      {/* 2.35:1 宽银幕电影黑边（仅 4.2s 史诗开场期间降下，结束后丝滑退隐） */}
+      <motion.div
+        aria-hidden="true"
+        initial={false}
+        animate={{ y: showLetterbox ? '0%' : '-105%' }}
+        transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+        className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[9vh] max-h-[76px] bg-black/92"
+      />
+      <motion.div
+        aria-hidden="true"
+        initial={false}
+        animate={{ y: showLetterbox ? '0%' : '105%' }}
+        transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+        className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[9vh] max-h-[76px] bg-black/92"
+      />
+
       {/* 顶部极简透明悬浮栏 */}
-      <header className="pointer-events-none relative z-20 flex items-center justify-between gap-2 px-4 pb-2 pt-[max(0.95rem,env(safe-area-inset-top))]">
+      <header className="pointer-events-none relative z-40 flex items-center justify-between gap-2 px-4 pb-2 pt-[max(0.95rem,env(safe-area-inset-top))]">
         <button
           type="button"
           onClick={handleExit}
@@ -854,7 +796,7 @@ export default function PostboxScene() {
               triggerReplay();
               playPostboxIntroSfx();
             }}
-            aria-label="重播流星投递开场"
+            aria-label="重播星辉门扉开场"
             title="重播开场"
             className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/38 text-slate-100 backdrop-blur-xl transition hover:bg-black/55 active:scale-95"
           >
@@ -864,7 +806,7 @@ export default function PostboxScene() {
       </header>
 
       {/* 顶部柔和提示气泡 */}
-      <div className="pointer-events-none relative z-20 flex justify-center px-4">
+      <div className="pointer-events-none relative z-40 flex justify-center px-4">
         <AnimatePresence>
           {toast ? (
             <motion.p
@@ -872,7 +814,7 @@ export default function PostboxScene() {
               initial={{ opacity: 0, y: -10, scale: 0.95 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -8, scale: 0.96 }}
-              className="rounded-full border border-amber-200/35 bg-black/65 px-4 py-1.5 text-center text-xs text-amber-100 shadow-[0_10px_28px_rgba(0,0,0,0.5)] backdrop-blur-xl"
+              className="rounded-full border border-amber-200/35 bg-black/68 px-4 py-1.5 text-center text-xs text-amber-100 shadow-[0_10px_28px_rgba(0,0,0,0.5)] backdrop-blur-xl"
             >
               {toast}
             </motion.p>
@@ -882,24 +824,24 @@ export default function PostboxScene() {
 
       {/* 主体动态剧场层 */}
       <div
-        className={`pointer-events-none relative z-20 flex flex-1 flex-col px-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] ${
+        className={`pointer-events-none relative z-40 flex flex-1 flex-col px-4 pb-[max(1.1rem,env(safe-area-inset-bottom))] ${
           readingTarget || (stage === 'reply' && replyDeliveringText === null)
             ? 'justify-center pb-5'
             : 'justify-end'
         }`}
       >
         <AnimatePresence mode="wait">
-          {/* 阶段 1：3.0s 极光流星信使投递开场 */}
+          {/* 阶段 1：4.2s 电影大片开场字幕 */}
           {stage === 'intro' ? (
             <motion.div
               key="postbox-intro-hint"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
-              className="mx-auto flex flex-col items-center gap-2 pb-2 text-center"
+              className="mx-auto flex flex-col items-center gap-2 pb-1 text-center"
             >
-              <p className="rounded-full border border-amber-200/25 bg-black/48 px-4 py-1.5 text-xs tracking-widest text-amber-100/90 backdrop-blur-xl">
-                ✦ 星穹折纸信使投递抵达 · 正在开启极光邮筒…
+              <p className="rounded-full border border-amber-200/28 bg-black/55 px-4 py-1.5 text-[0.72rem] tracking-[0.16em] text-amber-100/92 backdrop-blur-xl">
+                ✦ 北极星辉门扉开启 · 极光信使正在唤醒星境邮筒…
               </p>
             </motion.div>
           ) : null}
@@ -954,25 +896,37 @@ export default function PostboxScene() {
             </motion.div>
           ) : null}
 
-          {/* 阶段 3A：公开信渐进撕蜡封 → 掀盖 → 信纸跃出 */}
+          {/* 阶段 3A：公开信点击 3D 蜡封爆裂启封（彻底移除横线滑轨！） */}
           {stage === 'inspect_open' ? (
             <motion.div
               key="inspect-open-panel"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 14 }}
-              className="pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-3 pb-1"
+              className="pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-2.5 pb-1"
             >
               {unsealPhaseText ? (
-                <p className="rounded-full border border-amber-200/45 bg-black/58 px-4 py-2 text-xs font-medium tracking-widest text-amber-100 backdrop-blur-xl">
+                <motion.p
+                  key={unsealPhaseText}
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="rounded-full border border-amber-200/48 bg-black/62 px-4 py-2 text-xs font-medium tracking-widest text-amber-100 shadow-[0_10px_28px_rgba(0,0,0,0.5)] backdrop-blur-xl"
+                >
                   {unsealPhaseText}
-                </p>
+                </motion.p>
               ) : (
                 <>
-                  <SwipeToUnsealBar
-                    variant="open"
-                    onComplete={(initSlice) => handleCompleteUnseal('open', initSlice)}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => handleTriggerWaxExplosion('open')}
+                    className="group inline-flex items-center gap-2 rounded-full border border-amber-200/55 bg-gradient-to-r from-[#8B1A3A]/90 via-[#B63252]/90 to-[#CE7F35]/90 px-6 py-2.5 text-xs font-semibold tracking-widest text-amber-50 shadow-[0_0_28px_rgba(255,196,120,0.42)] backdrop-blur-xl transition hover:scale-[1.03] hover:brightness-110 active:scale-95"
+                  >
+                    <Flame className="h-3.5 w-3.5 text-amber-200 transition group-hover:rotate-12" />
+                    <span>轻点唤醒 · 蜡封爆裂启封</span>
+                  </button>
+                  <p className="text-[0.66rem] tracking-wider text-amber-100/75">
+                    也可直接点击上方 3D 酒红蜡封本体
+                  </p>
                   <button
                     type="button"
                     onClick={() => setStage('choose')}
@@ -986,14 +940,14 @@ export default function PostboxScene() {
             </motion.div>
           ) : null}
 
-          {/* 阶段 3B：隐藏密信（暗号断链 / 蓝金火漆一划启封） */}
+          {/* 阶段 3B：隐藏密信（暗号断链 / 蓝金蜡封爆裂启封） */}
           {stage === 'inspect_secret' ? (
             <motion.div
               key="inspect-secret-panel"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 14 }}
-              className="pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-3 pb-1"
+              className="pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-2.5 pb-1"
             >
               {!isSecretReady ? (
                 <div className="w-full rounded-[1.5rem] border border-indigo-300/35 bg-[#0A102B]/84 p-4 shadow-[0_20px_54px_rgba(0,0,0,0.6)] backdrop-blur-2xl">
@@ -1064,15 +1018,27 @@ export default function PostboxScene() {
                   ✦ 金色星链崩裂 · 封印已解除！
                 </p>
               ) : unsealPhaseText ? (
-                <p className="rounded-full border border-sky-200/45 bg-black/58 px-4 py-2 text-xs font-medium tracking-widest text-sky-100 backdrop-blur-xl">
+                <motion.p
+                  key={unsealPhaseText}
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="rounded-full border border-sky-200/48 bg-black/62 px-4 py-2 text-xs font-medium tracking-widest text-sky-100 shadow-[0_10px_28px_rgba(0,0,0,0.5)] backdrop-blur-xl"
+                >
                   {unsealPhaseText}
-                </p>
+                </motion.p>
               ) : (
                 <>
-                  <SwipeToUnsealBar
-                    variant="secret"
-                    onComplete={(initSlice) => handleCompleteUnseal('secret', initSlice)}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => handleTriggerWaxExplosion('secret')}
+                    className="group inline-flex items-center gap-2 rounded-full border border-sky-200/55 bg-gradient-to-r from-[#1D3270]/90 via-[#2E54A8]/90 to-[#5689E2]/90 px-6 py-2.5 text-xs font-semibold tracking-widest text-sky-50 shadow-[0_0_28px_rgba(128,188,255,0.42)] backdrop-blur-xl transition hover:scale-[1.03] hover:brightness-110 active:scale-95"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-sky-200 transition group-hover:rotate-12" />
+                    <span>轻点唤醒 · 蓝金蜡封爆裂启封</span>
+                  </button>
+                  <p className="text-[0.66rem] tracking-wider text-sky-100/75">
+                    也可直接点击上方 3D 蓝金蜡封本体
+                  </p>
                   <button
                     type="button"
                     onClick={() => setStage('choose')}
@@ -1086,7 +1052,7 @@ export default function PostboxScene() {
             </motion.div>
           ) : null}
 
-          {/* 阶段 4：跃出式标准高定祝福信纸（悬浮在敞开 3D 信封正前方） */}
+          {/* 阶段 4：跃出式标准高定祝福信纸 */}
           {currentLetter && readingTarget ? (
             <LuxuryStationeryCard
               variant={readingTarget}
@@ -1101,7 +1067,7 @@ export default function PostboxScene() {
             />
           ) : null}
 
-          {/* 阶段 5：给 2027 的回信（同款暖金象牙祝福信纸 + 投递时放入 3D 信封 → 盖蜡 → 飞入邮筒！） */}
+          {/* 阶段 5：给 2027 的回信（象牙祝福信纸 + 心情邮戳 + 自定义落款 + FastAPI QQ 邮箱直达！） */}
           {stage === 'reply' ? (
             replyDeliveringText ? (
               <motion.div
@@ -1111,7 +1077,7 @@ export default function PostboxScene() {
                 exit={{ opacity: 0, y: 10 }}
                 className="mx-auto pb-2 text-center"
               >
-                <p className="rounded-full border border-amber-200/45 bg-black/60 px-4 py-2 text-xs font-medium tracking-widest text-amber-100 shadow-[0_12px_30px_rgba(0,0,0,0.5)] backdrop-blur-xl">
+                <p className="rounded-full border border-amber-200/45 bg-black/62 px-4 py-2 text-xs font-medium tracking-widest text-amber-100 shadow-[0_12px_30px_rgba(0,0,0,0.5)] backdrop-blur-xl">
                   {replyDeliveringText}
                 </p>
               </motion.div>
@@ -1124,7 +1090,6 @@ export default function PostboxScene() {
                 transition={{ type: 'spring', stiffness: 230, damping: 23 }}
                 className="pointer-events-auto relative mx-auto flex w-full max-w-[420px] flex-col items-center gap-2.5"
               >
-                {/* 纸背后柔和暖金光晕 */}
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute -inset-4 -z-10 rounded-[2rem] bg-[radial-gradient(circle_at_50%_45%,rgba(255,216,132,0.3),rgba(255,140,188,0.14)_55%,transparent_80%)] blur-2xl"
@@ -1134,7 +1099,6 @@ export default function PostboxScene() {
                   onSubmit={handleSubmitReply}
                   className="relative w-full overflow-hidden rounded-[1.35rem] border border-[#DFBA78]/85 bg-[linear-gradient(162deg,#FFFDF7_0%,#FBF1DC_52%,#F3DFB9_100%)] px-6 pb-5 pt-5 text-[#3C2420] shadow-[0_26px_68px_rgba(0,0,0,0.65)]"
                 >
-                  {/* 双层金箔内框 + 四角雕花 */}
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-2.5 rounded-[0.95rem] border border-[#C89444]/45"
@@ -1145,11 +1109,10 @@ export default function PostboxScene() {
                   <FiligreeCorner className="absolute bottom-3.5 right-3.5 rotate-180" stroke="#C49142" />
 
                   <div className="relative z-10">
-                    {/* 左上角称呼 + 右上角 2027 复古邮票与关闭 */}
                     <div className="flex items-start justify-between gap-3">
                       <div className="pt-0.5">
                         <p className="text-[0.6rem] uppercase tracking-[0.26em] text-[#9B6B2F]">
-                          Aurora Reply Capsule
+                          Aurora Reply Capsule · QQ Mail Express
                         </p>
                         <h2 className="mt-1 font-serif text-base font-bold tracking-wider text-[#6A1D35]">
                           致 2027 年的我们：
@@ -1173,22 +1136,42 @@ export default function PostboxScene() {
                       </div>
                     </div>
 
-                    {/* 信纸横线书写区 */}
+                    {/* 4 枚可选心情邮戳（将同步印入 QQ 邮箱 HTML 祝福信纸！） */}
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      {REPLY_MOOD_STAMPS.map((stamp) => {
+                        const active = replyMoodStamp === stamp;
+                        return (
+                          <button
+                            key={stamp}
+                            type="button"
+                            onClick={() => setReplyMoodStamp(stamp)}
+                            className={`rounded-full border px-2.5 py-0.5 text-[0.66rem] font-medium transition active:scale-95 ${
+                              active
+                                ? 'border-[#9E1F3F] bg-[#9E1F3F] text-[#FFF4DC] shadow-sm'
+                                : 'border-[#C89444]/45 bg-[#FFF9EA]/80 text-[#7A4B27] hover:border-[#A65A38]'
+                            }`}
+                          >
+                            {stamp}
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     <textarea
                       rows={4}
-                      maxLength={140}
+                      maxLength={300}
                       value={replyText}
                       onChange={(e) => setReplyText(e.target.value)}
-                      placeholder="在这里写下想留给 2027 的自己，或写给老朋友的一句悄悄话…"
+                      placeholder="在这里写下想留给 2027 的自己，或写给老朋友的一句悄悄话（投递后将同步送达 QQ 邮箱）…"
                       style={{
                         backgroundImage:
                           'repeating-linear-gradient(transparent, transparent 31px, rgba(196,145,66,0.24) 32px)',
                         backgroundPositionY: '3px',
                       }}
-                      className="mt-3 w-full resize-none bg-transparent text-[0.84rem] leading-[2rem] tracking-wide text-[#3F2622] placeholder:text-[#9A7454]/65 focus:outline-none"
+                      className="mt-2.5 w-full resize-none bg-transparent text-[0.84rem] leading-[2rem] tracking-wide text-[#3F2622] placeholder:text-[#9A7454]/65 focus:outline-none"
                     />
 
-                    {/* 右下角写信人落款 + 封缄投递按钮 */}
+                    {/* 右下角可编辑落款 + 封缄投递按钮 */}
                     <div className="mt-2 flex items-end justify-between gap-2 border-t border-[#C89444]/25 pt-3">
                       <button
                         type="submit"
@@ -1200,10 +1183,18 @@ export default function PostboxScene() {
                       </button>
 
                       <div className="shrink-0 text-right">
-                        <p className="whitespace-nowrap font-serif text-xs font-semibold text-[#6A1D35]">
-                          —— {giftConfig.recipient.nickname}
-                        </p>
-                        <p className="font-mono text-[0.6rem] tracking-widest text-[#8F6538]/85">
+                        <label className="flex items-center justify-end gap-1 font-serif text-xs font-semibold text-[#6A1D35]">
+                          <span>——</span>
+                          <input
+                            type="text"
+                            maxLength={16}
+                            value={replySenderName}
+                            onChange={(e) => setReplySenderName(e.target.value)}
+                            aria-label="写信人落款署名"
+                            className="w-16 border-b border-dashed border-[#C89444]/65 bg-transparent text-right font-serif text-xs font-semibold text-[#6A1D35] focus:border-[#9E1F3F] focus:outline-none"
+                          />
+                        </label>
+                        <p className="mt-0.5 font-mono text-[0.6rem] tracking-widest text-[#8F6538]/85">
                           {todayStamp}
                         </p>
                       </div>
@@ -1211,7 +1202,6 @@ export default function PostboxScene() {
                   </div>
                 </form>
 
-                {/* 已封存回信可折叠小条 */}
                 {replies.length > 0 ? (
                   <div className="w-full">
                     <div className="flex justify-center">
@@ -1232,16 +1222,23 @@ export default function PostboxScene() {
                           initial={{ opacity: 0, height: 0 }}
                           animate={{ opacity: 1, height: 'auto' }}
                           exit={{ opacity: 0, height: 0 }}
-                          className="mt-2 max-h-32 space-y-1.5 overflow-y-auto rounded-2xl border border-amber-200/28 bg-black/62 p-2.5 [scrollbar-width:none] backdrop-blur-xl [&::-webkit-scrollbar]:hidden"
+                          className="mt-2 max-h-36 space-y-1.5 overflow-y-auto rounded-2xl border border-amber-200/28 bg-black/62 p-2.5 [scrollbar-width:none] backdrop-blur-xl [&::-webkit-scrollbar]:hidden"
                         >
                           {replies.map((r) => (
                             <div
                               key={r.id}
                               className="rounded-xl border border-amber-200/18 bg-[#FFF9EB]/10 px-3 py-1.5 text-[0.72rem] leading-5 text-amber-50"
                             >
+                              {r.moodLabel ? (
+                                <span className="mb-0.5 inline-block rounded-full bg-amber-300/15 px-2 py-0.5 text-[0.6rem] text-amber-200">
+                                  {r.moodLabel}
+                                </span>
+                              ) : null}
                               <p>{r.text}</p>
                               <p className="mt-0.5 text-right font-mono text-[0.58rem] text-amber-200/65">
-                                已投递 · {formatDateBadge(r.createdAt)}
+                                {r.senderName ? `${r.senderName} · ` : ''}
+                                {r.emailSent ? '已同步 QQ 邮箱 · ' : '已投递 · '}
+                                {formatDateBadge(r.createdAt)}
                               </p>
                             </div>
                           ))}
