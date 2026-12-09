@@ -125,18 +125,21 @@ export function playCouponStampSfx(): void {
   }
 }
 
-/** 火漆封印裂开 / 拆信轻响。 */
+/** 蜡封逐渐撕开 + 信封盖缓掀微光音效。 */
 export function playWaxSealCrackSfx(): void {
   const ctx = getCtx();
   if (!ctx) return;
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.01;
-    playBellTone(ctx, now, 240, 0.12, 0.09, 'triangle');
-    playBellTone(ctx, now + 0.04, 380, 0.08, 0.11, 'triangle');
-    playBellTone(ctx, now + 0.08, 587.33, 0.09, 0.9, 'sine');
-    playBellTone(ctx, now + 0.16, 880, 0.095, 1.15, 'sine');
-    playBellTone(ctx, now + 0.26, 1174.66, 0.08, 1.35, 'sine');
+    // 渐进撕蜡细碎声（0.0–0.65s）
+    [0, 0.14, 0.28, 0.44, 0.58].forEach((offset, idx) => {
+      playBellTone(ctx, now + offset, 210 + idx * 45, 0.055 + idx * 0.008, 0.085, 'triangle');
+    });
+    // 蜡封完全撕离、信封盖缓缓掀开时的温柔星铃上行（0.65–1.35s）
+    playBellTone(ctx, now + 0.68, 587.33, 0.08, 0.95, 'sine');
+    playBellTone(ctx, now + 0.84, 880, 0.085, 1.15, 'sine');
+    playBellTone(ctx, now + 1.02, 1174.66, 0.075, 1.35, 'sine');
   } catch {
     // 静默降级
   }
@@ -203,16 +206,22 @@ export function playStampReceiptAndPlaneSfx(): void {
   }
 }
 
-/** 回信飞入 3D 邮筒投信口叮咚落箱音。 */
+/** 回信三段音效：放入信封（0.2s）→ 盖蜡封口（0.95s）→ 弧线飞入 3D 邮筒叮咚落箱（1.95s）。 */
 export function playReplyDropSfx(): void {
   const ctx = getCtx();
   if (!ctx) return;
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.01;
-    playBellTone(ctx, now, 659.25, 0.07, 0.6, 'sine');
-    playBellTone(ctx, now + 0.42, 880, 0.1, 0.9, 'sine');
-    playBellTone(ctx, now + 0.56, 1318.51, 0.1, 1.35, 'sine');
+    // 纸张滑入信封轻音
+    playBellTone(ctx, now + 0.22, 523.25, 0.055, 0.45, 'sine');
+    playBellTone(ctx, now + 0.36, 659.25, 0.06, 0.5, 'sine');
+    // 盖章封蜡轻咚
+    playBellTone(ctx, now + 0.95, 175, 0.12, 0.11, 'triangle');
+    playBellTone(ctx, now + 1.02, 783.99, 0.07, 0.6, 'sine');
+    // 精准落入邮筒投信口叮咚
+    playBellTone(ctx, now + 1.92, 880, 0.1, 0.95, 'sine');
+    playBellTone(ctx, now + 2.06, 1318.51, 0.1, 1.45, 'sine');
   } catch {
     // 静默降级
   }
