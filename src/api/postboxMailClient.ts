@@ -6,6 +6,7 @@
  */
 
 export interface PostboxReplyEmailPayload {
+  replyId?: string;
   message: string;
   senderName: string;
   moodLabel: string;

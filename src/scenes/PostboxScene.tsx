@@ -865,6 +865,7 @@ export default function PostboxScene() {
 
     // 异步并行投递至 FastAPI QQ 邮箱 SMTP 后端，零阻塞 3D 装封入筒物理动画！
     const emailPromise = sendPostboxReplyEmailApi({
+      replyId: savedReply.id,
       message: cleaned,
       senderName: finalSender,
       moodLabel: replyMoodStamp,

@@ -81,6 +81,68 @@ export function playGachaCrankSfx(): void {
   }
 }
 
+/** 扭蛋机开场星愿金币投入投币口叮当声。 */
+export function playGachaCoinDropSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    playBellTone(ctx, now + 0.72, 1318.51, 0.075, 0.42, 'sine');
+    playBellTone(ctx, now + 0.84, 1760.0, 0.085, 0.65, 'sine');
+    playBellTone(ctx, now + 1.04, 1046.5, 0.065, 0.9, 'triangle');
+    playBellTone(ctx, now + 1.18, 1567.98, 0.07, 1.15, 'sine');
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 亲手拖动黄铜发条每过 45° 的解压齿轮咔哒单响。 */
+export function playGachaRatchetTickSfx(progress: number): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.005;
+    const freq = 340 + Math.max(0, Math.min(1, progress)) * 360;
+    playBellTone(ctx, now, freq, 0.065, 0.06, 'triangle');
+    playBellTone(ctx, now + 0.025, freq * 1.5, 0.032, 0.08, 'sine');
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 轻拍玻璃球仓时 22 颗扭蛋球清脆弹跳碰撞声。 */
+export function playGachaGlassKnockSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.005;
+    playBellTone(ctx, now, 280, 0.09, 0.07, 'sine');
+    [0.04, 0.09, 0.16, 0.24].forEach((offset, idx) => {
+      playBellTone(ctx, now + offset, 520 + idx * 145 + Math.random() * 60, 0.045, 0.12, 'triangle');
+    });
+  } catch {
+    // 静默降级
+  }
+}
+
+/** SSR 隐藏球「假动作变金升级」极光彩虹反转音效。 */
+export function playGachaSsrUpgradeSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98, 2093.0].forEach((freq, i) => {
+      playBellTone(ctx, now + i * 0.048, freq, 0.088, 1.35, 'sine');
+    });
+  } catch {
+    // 静默降级
+  }
+}
+
 /** 扭蛋开壳 / 抽中运势和弦。 */
 export function playGachaRevealSfx(isSsr: boolean): void {
   const ctx = getCtx();
@@ -88,9 +150,14 @@ export function playGachaRevealSfx(isSsr: boolean): void {
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.01;
-    const notes = isSsr ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [523.25, 659.25, 783.99, 1046.5];
+    // 清脆“啵”一声裂壳感
+    playBellTone(ctx, now, 240, 0.14, 0.1, 'triangle');
+    playBellTone(ctx, now + 0.04, 480, 0.09, 0.14, 'sine');
+    const notes = isSsr
+      ? [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98]
+      : [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, i) => {
-      playBellTone(ctx, now + i * 0.065, freq, isSsr ? 0.1 : 0.08, 1.15, 'sine');
+      playBellTone(ctx, now + 0.08 + i * 0.06, freq, isSsr ? 0.105 : 0.082, 1.25, 'sine');
     });
   } catch {
     // 静默降级

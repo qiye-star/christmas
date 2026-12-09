@@ -6,6 +6,7 @@
  */
 
 import { create } from 'zustand';
+import { syncUpsertPostboxReply } from '../api/islandDbClient';
 
 export type PostboxStage =
   | 'intro'
@@ -92,6 +93,7 @@ interface PostboxTheaterState {
   triggerCameraShake: (strength?: number) => void;
   deliverReply: (input: { text: string; senderName?: string; moodLabel?: string }) => PostboxReply;
   markReplyEmailSent: (id: string, sent: boolean) => void;
+  hydrateFromDatabase: (replies: PostboxReply[]) => void;
 }
 
 export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => ({
@@ -201,6 +203,7 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
     };
     const next = [item, ...get().replies].slice(0, 20);
     saveReplies(next);
+    syncUpsertPostboxReply(item);
     set((s) => ({
       replies: next,
       replyDeliverToken: s.replyDeliverToken + 1,
@@ -211,6 +214,14 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
   markReplyEmailSent: (id, sent) => {
     const next = get().replies.map((item) => (item.id === id ? { ...item, emailSent: sent } : item));
     saveReplies(next);
+    const updated = next.find((item) => item.id === id);
+    if (updated) syncUpsertPostboxReply(updated);
     set({ replies: next });
+  },
+
+  hydrateFromDatabase: (replies) => {
+    const clean = Array.isArray(replies) ? replies.slice(0, 20) : [];
+    saveReplies(clean);
+    set({ replies: clean });
   },
 }));

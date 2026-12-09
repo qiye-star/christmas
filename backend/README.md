@@ -1,40 +1,39 @@
-# 极光邮筒 FastAPI 后端 (`backend/`)
+# 午夜微缩星境 · FastAPI + SQLAlchemy (SQLite) 后端 (`backend/`)
 
-前后端目录完全分离：
-- **前端**：`src/`（React + Three.js + Vite，默认端口 `5173`，已通过 `vite.config.ts` 将 `/api/*` 自动代理到 FastAPI `8000` 端口）
-- **后端**：`backend/`（Python FastAPI + 标准库 `smtplib` SSL/465，零额外 SMTP 依赖）
+前后端严格分目录：
+- **前端**：`src/`（React + Three.js + Vite，默认端口 `5173`，通过 `vite.config.ts` 将 `/api/*` 自动代理到 FastAPI `8000` 端口）
+- **后端**：`backend/`（Python FastAPI + **SQLAlchemy 2.0 ORM + SQLite** + 标准库 `smtplib` QQ 邮箱 SSL/465）
 
-## 1. 配置 QQ 邮箱 SMTP
+## 1. SQLite 数据库表结构 (`backend/data/starlight_island.db`)
 
-1. 登录 QQ 邮箱网页版 → **设置** → **账号** → **POP3/IMAP/SMTP/Exchange/CardDAV/CalDAV服务** → 开启 **POP3/SMTP 服务**，生成 **16 位授权码**（不是 QQ 登录密码）。
-2. 在项目根目录复制 `.env.example` 为 `.env`（`.env` 已被 `.gitignore` 忽略，绝不会提交到仓库）：
+由 [models.py](file:///e:/workspace/跨年圣诞/backend/models.py) 自动建表维护：
+1. `island_profile`：主岛已探索地标、已核销兑换券、零点密信解锁、海底漂流瓶发现与全局静音状态；
+2. `wish_lanterns`：冰湖祈愿孔明灯列表；
+3. `postbox_replies`：极光邮筒给 2027 的回信（含落款、心情邮戳与 QQ 邮箱投递状态）；
+4. `gacha_progress`：圣诞星愿扭蛋机图鉴收集进度、SSR 保底计数与 10/10 隐藏签解锁态；
+5. `gacha_history`：每一次扭蛋抽卡记录明细。
 
-```env
-SMTP_HOST=smtp.qq.com
-SMTP_PORT=465
-SMTP_USER=你的QQ邮箱@qq.com
-SMTP_PASS=你的16位SMTP授权码
-MAIL_TO=接收回信的QQ邮箱@qq.com
-MAIL_FROM_NAME=午夜微缩星境 · 极光邮筒
-API_PORT=8000
-```
+可通过 `.env` 中的 `DATABASE_URL` 自定义数据库路径（默认 `sqlite:///backend/data/starlight_island.db`）。
 
 ## 2. 启动与测试
 
 ```bash
-# 安装依赖（若本地未安装 fastapi / uvicorn）
+# 安装后端依赖
 py -3.12 -m pip install -r backend/requirements.txt
 
-# 启动 FastAPI 后端（支持 Swagger 文档：http://127.0.0.1:8000/docs）
+# 启动 FastAPI 后端（Swagger 文档：http://127.0.0.1:8000/docs）
 npm run server
-# 或直接运行：py -3.12 -m uvicorn backend.main:app --reload --port 8000
 
-# 一键命令行发一封真实测试邮件验证模板效果
+# 一键命令行测试 QQ 邮箱 SMTP 鎏金信纸模板
 npm run test:mail
 ```
 
-## 3. 接口一览
+## 3. 核心接口
 
-- `GET /api/health`：健康检查与 SMTP 配置状态
-- `GET /api/postbox/mail-status`：查询 QQ 邮箱配置是否就绪（返回脱敏收件人）
-- `POST /api/postbox/reply-email`：发送鎏金星夜祝福信纸 HTML 邮件（未配置 `.env` 时自动安全降级，不阻塞前端 3D 投递动画与本地保存）
+- `GET /api/health`：服务健康检查、数据库引擎与各表实时计数
+- `GET /api/state/bootstrap`：应用启动一次性拉取全量 SQLite 持久化状态
+- `PATCH /api/state/island`：增量更新主岛探索进度、核销券、密信解锁与声音偏好
+- `POST /api/state/wishes` / `DELETE /api/state/wishes/{wish_id}`：冰湖心愿灯增删
+- `POST /api/state/replies`：极光邮筒回信落库
+- `POST /api/state/gacha/spin`：记录一次扭蛋抽卡并更新图鉴进度
+- `GET /api/postbox/mail-status` & `POST /api/postbox/reply-email`：QQ 邮箱 SMTP 状态查询与鎏金信纸发送

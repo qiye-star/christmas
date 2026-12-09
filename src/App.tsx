@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { fetchBootstrapState } from './api/islandDbClient';
 import CabinScene from './scenes/CabinScene';
 import ChristmasTreeScene from './scenes/ChristmasTreeScene';
 import GachaScene from './scenes/GachaScene';
@@ -7,6 +8,8 @@ import LakeScene from './scenes/LakeScene';
 import ObservatoryScene from './scenes/ObservatoryScene';
 import PetScene from './scenes/PetScene';
 import PostboxScene from './scenes/PostboxScene';
+import { useGachaTheaterStore } from './scenes/gachaTheaterStore';
+import { usePostboxTheaterStore } from './scenes/postboxTheaterStore';
 import LookDevHud from './ui/LookDevHud';
 import GlobalAudioToggle from './ui/GlobalAudioToggle';
 import WinterIslandCanvas, { LookDevFallback, isWebGLAvailable } from './scene/WinterIslandCanvas';
@@ -21,6 +24,20 @@ export default function App() {
   const handleFatal = useCallback(() => setFatal(true), []);
   const activeScene = useIslandStore((state) => state.activeScene);
   const sceneTransitioning = useIslandStore((state) => state.sceneTransitioning);
+
+  // 应用启动时从 FastAPI + SQLAlchemy SQLite 数据库拉取全量持久化进度并水合三大 Store
+  useEffect(() => {
+    let cancelled = false;
+    void fetchBootstrapState().then((data) => {
+      if (cancelled || !data) return;
+      useIslandStore.getState().hydrateFromDatabase(data.island, data.wishes);
+      usePostboxTheaterStore.getState().hydrateFromDatabase(data.postboxReplies);
+      useGachaTheaterStore.getState().hydrateFromDatabase(data.gacha);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   if (fatal) {
     return <LookDevFallback />;
@@ -55,7 +72,7 @@ export default function App() {
       </AnimatePresence>
 
       <AnimatePresence mode="wait">
-        {activeScene === 'tree' || activeScene === 'postbox' ? (
+        {activeScene === 'tree' || activeScene === 'postbox' || activeScene === 'gacha' ? (
           <motion.div
             key={`fullscreen-webgl-theater-${activeScene}`}
             initial={{ opacity: 0 }}
@@ -64,7 +81,13 @@ export default function App() {
             transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
             className="pointer-events-none fixed inset-0 z-40"
           >
-            {activeScene === 'tree' ? <ChristmasTreeScene /> : <PostboxScene />}
+            {activeScene === 'tree' ? (
+              <ChristmasTreeScene />
+            ) : activeScene === 'postbox' ? (
+              <PostboxScene />
+            ) : (
+              <GachaScene />
+            )}
           </motion.div>
         ) : activeScene ? (
           <motion.div
@@ -76,7 +99,6 @@ export default function App() {
             className="fixed inset-0 z-40"
           >
             {activeScene === 'cabin' ? <CabinScene /> : null}
-            {activeScene === 'gacha' ? <GachaScene /> : null}
             {activeScene === 'lake' ? <LakeScene /> : null}
             {activeScene === 'pet' ? <PetScene /> : null}
             {activeScene === 'observatory' ? <ObservatoryScene /> : null}

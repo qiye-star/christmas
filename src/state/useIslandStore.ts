@@ -6,6 +6,12 @@
  */
 
 import { create } from 'zustand';
+import {
+  syncDeleteWish,
+  syncIslandProfilePatch,
+  syncUpsertWish,
+} from '../api/islandDbClient';
+import type { IslandProfilePayload } from '../api/islandDbClient';
 import { isGlobalAudioMuted, setGlobalAudioMuted } from '../audio/globalAudio';
 import { giftConfig } from '../config/giftConfig';
 import type { LandmarkId, NodeId, Waypoint } from '../scene/navigation/pathGraph';
@@ -154,6 +160,7 @@ export interface IslandState extends PersistedIslandState, IslandRuntimeState {
   setDemoMidnightMode: (enabled: boolean) => void;
   isSecretLetterUnlocked: (nowMs?: number) => boolean;
   hydrateFromStorage: () => void;
+  hydrateFromDatabase: (profile: IslandProfilePayload, wishes: WishLantern[]) => void;
   resetAll: () => void;
 
   /* 运行时寻路与氛围（spec §2 / §3 / §4.1） */
@@ -409,23 +416,28 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     };
 
     set((state) => ({ wishes: [...state.wishes, wish] }));
+    syncUpsertWish(wish);
     return wish;
   },
 
   removeWish: (id) => {
     set((state) => ({ wishes: state.wishes.filter((wish) => wish.id !== id) }));
+    syncDeleteWish(id);
   },
 
   redeemCoupon: (couponId) => {
     if (get().redeemedCouponIds.includes(couponId)) {
       return;
     }
-    set((state) => ({ redeemedCouponIds: [...state.redeemedCouponIds, couponId] }));
+    const next = [...get().redeemedCouponIds, couponId];
+    set({ redeemedCouponIds: next });
+    syncIslandProfilePatch({ redeemedCouponIds: next });
   },
 
   unlockSecret: () => {
     if (!get().secretUnlocked) {
       set({ secretUnlocked: true });
+      syncIslandProfilePatch({ secretUnlocked: true });
     }
   },
 
@@ -433,7 +445,9 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     if (get().visitedLandmarks.includes(landmark)) {
       return;
     }
-    set((state) => ({ visitedLandmarks: [...state.visitedLandmarks, landmark] }));
+    const next = [...get().visitedLandmarks, landmark];
+    set({ visitedLandmarks: next });
+    syncIslandProfilePatch({ visitedLandmarks: next });
   },
 
   setDemoMidnightMode: (enabled) => {
@@ -444,6 +458,21 @@ export const useIslandStore = create<IslandState>((set, get) => ({
 
   hydrateFromStorage: () => {
     set(readPersistedIslandState());
+  },
+
+  hydrateFromDatabase: (profile, wishes) => {
+    const validVisited = Array.from(new Set(profile.visitedLandmarks.filter(isLandmarkId)));
+    const validCoupons = Array.from(new Set(profile.redeemedCouponIds));
+    const validWishes = Array.isArray(wishes) ? wishes.filter(isWishLantern) : [];
+    setGlobalAudioMuted(Boolean(profile.soundMuted));
+    set({
+      visitedLandmarks: validVisited,
+      redeemedCouponIds: validCoupons,
+      secretUnlocked: Boolean(profile.secretUnlocked),
+      hiddenBottleFound: Boolean(profile.hiddenBottleFound),
+      soundMuted: Boolean(profile.soundMuted),
+      wishes: validWishes,
+    });
   },
 
   /* ---------------------------------------------------------------- */
@@ -666,6 +695,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
       hiddenBottleModalOpen: true,
       introDone: true,
     });
+    syncIslandProfilePatch({ hiddenBottleFound: true });
   },
 
   closeHiddenBottleModal: () => {
@@ -779,12 +809,14 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   setSoundMuted: (muted) => {
     setGlobalAudioMuted(muted);
     set({ soundMuted: muted });
+    syncIslandProfilePatch({ soundMuted: muted });
   },
 
   toggleSoundMuted: () => {
     const next = !get().soundMuted;
     setGlobalAudioMuted(next);
     set({ soundMuted: next });
+    syncIslandProfilePatch({ soundMuted: next });
   },
 
   setPureViewMode: (pure) => {

@@ -28,6 +28,7 @@ import CameraRig, { INTRO_START_CAMERA_POS, OVERVIEW_PRESET } from './CameraRig'
 import { hubRuntime } from './hubRuntime';
 import ChristmasTreeStage3D from '../scenes/ChristmasTreeStage3D';
 import PostboxStage3D from '../scenes/PostboxStage3D';
+import GachaStage3D from '../scenes/GachaStage3D';
 import { TREE_THEMES, useTreeTheaterStore } from '../scenes/treeTheaterStore';
 
 let cachedWebGLSupport: boolean | null = null;
@@ -507,11 +508,18 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
 
   const isTreeTheater = activeScene === 'tree';
   const isPostboxTheater = activeScene === 'postbox';
-  const isWebGLTheater = isTreeTheater || isPostboxTheater;
+  const isGachaTheater = activeScene === 'gacha';
+  const isWebGLTheater = isTreeTheater || isPostboxTheater || isGachaTheater;
   const canvasDormant = activeScene !== null && !isWebGLTheater;
   const treeThemeId = useTreeTheaterStore((s) => s.themeId);
   const treeBg = TREE_THEMES[treeThemeId].bgColor;
-  const stageBg = isTreeTheater ? treeBg : isPostboxTheater ? '#070917' : '#060814';
+  const stageBg = isTreeTheater
+    ? treeBg
+    : isPostboxTheater
+      ? '#070917'
+      : isGachaTheater
+        ? '#120A22'
+        : '#060814';
 
   // 立即同步休眠标记：切入任意全屏剧场时主岛常驻显存并暂停逐帧更新，返回果冻星岛 <1ms 零卡顿！
   hubRuntime.paused = activeScene !== null;
@@ -535,6 +543,8 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
           <fogExp2 attach="fog" args={[treeBg, 0.011]} />
         ) : isPostboxTheater ? (
           <fogExp2 attach="fog" args={['#070917', 0.016]} />
+        ) : isGachaTheater ? (
+          <fogExp2 attach="fog" args={['#120A22', 0.015]} />
         ) : (
           <fog attach="fog" args={['#0A1026', 52, 104]} />
         )}
@@ -561,13 +571,14 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
 
         {isTreeTheater ? <ChristmasTreeStage3D /> : null}
         {isPostboxTheater ? <PostboxStage3D /> : null}
+        {isGachaTheater ? <GachaStage3D /> : null}
 
         <EffectComposer multisampling={0}>
           <Bloom
-            luminanceThreshold={isTreeTheater ? 0.38 : isPostboxTheater ? 0.52 : 0.86}
+            luminanceThreshold={isTreeTheater ? 0.38 : isPostboxTheater || isGachaTheater ? 0.52 : 0.86}
             luminanceSmoothing={0.3}
-            intensity={isTreeTheater ? 1.04 : isPostboxTheater ? 0.88 : 0.48}
-            radius={isTreeTheater ? 0.6 : isPostboxTheater ? 0.56 : 0.52}
+            intensity={isTreeTheater ? 1.04 : isPostboxTheater || isGachaTheater ? 0.86 : 0.48}
+            radius={isTreeTheater ? 0.6 : isPostboxTheater || isGachaTheater ? 0.55 : 0.52}
             mipmapBlur
           />
           <Vignette
