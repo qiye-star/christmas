@@ -117,13 +117,13 @@ const CONFETTI_COUNT = 160;
 const STARDUST_COUNT = 84;
 const LEVER_SPARK_COUNT = 26;
 
-// 落蛋全过程时间节点（秒）
-const PHASE_SUCK_END = 0.52;
-const PHASE_TUBE_START = 0.46;
-const PHASE_TUBE_END = 1.14;
-const PHASE_TRAY_END = 1.52;
-const PHASE_LEAP_END = 2.08;
-const SSR_MID_TUBE_UPGRADE_T = 0.84;
+// 落蛋全过程时间节点（秒）：洞口吸入 → 外置透明管清晰滚落 → 取蛋盘双连弹跳 → 跃出聚焦结界
+const PHASE_SUCK_END = 0.72;
+const PHASE_TUBE_START = 0.64;
+const PHASE_TUBE_END = 1.62;
+const PHASE_TRAY_END = 2.22;
+const PHASE_LEAP_END = 2.88;
+const SSR_MID_TUBE_UPGRADE_T = 1.14;
 
 function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
@@ -147,14 +147,14 @@ function createSeededRandom(seed: number): () => number {
   };
 }
 
-/** 构造透明前滑道管（本地坐标：从球底中央落蛋洞 → 优雅前弧穿出机身 → 直达暖光取蛋槽） */
+/** 构造外置透明前滑道管（本地坐标：从球底落蛋洞穿出领口上方 → 完全外露于机身正前方 → 滑入前方伸出的暖光取蛋盘，100% 零遮挡） */
 function createDropTubeCurveLocal(): THREE.CatmullRomCurve3 {
   return new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 1.56, 0.04),
-    new THREE.Vector3(0, 1.32, 0.46),
-    new THREE.Vector3(0, 0.94, 0.77),
-    new THREE.Vector3(0, 0.58, 0.82),
-    new THREE.Vector3(0, 0.34, 0.82),
+    new THREE.Vector3(0, 1.6, 0.22),
+    new THREE.Vector3(0, 1.48, 0.86),
+    new THREE.Vector3(0, 1.12, 1.06),
+    new THREE.Vector3(0, 0.72, 1.1),
+    new THREE.Vector3(0, 0.36, 1.18),
   ]);
 }
 
@@ -1021,7 +1021,7 @@ function DomeCapsulesVortex3D({
 
       const scale =
         i === 0 && isSuckingCapsule0
-          ? THREE.MathUtils.lerp(1.0, 0.72, clamp01((dispenseAgeRef.current - 0.34) / 0.18))
+          ? THREE.MathUtils.lerp(1.22, 0.88, clamp01((dispenseAgeRef.current - 0.46) / 0.26))
           : 1.0;
 
       dummy.position.copy(s.pos);
@@ -1178,10 +1178,10 @@ function CelestialGachaMachine3D({
     return g;
   }, []);
 
-  // 透明水晶前落蛋滑道管
+  // 透明水晶前落蛋滑道管（内径充足，清晰呈现滚落彩蛋）
   const dropCurve = useMemo(createDropTubeCurveLocal, []);
-  const dropTubeGeo = useMemo(() => new THREE.TubeGeometry(dropCurve, 40, 0.225, 22, false), [dropCurve]);
-  const dropTubeCoreGeo = useMemo(() => new THREE.TubeGeometry(dropCurve, 32, 0.04, 10, false), [dropCurve]);
+  const dropTubeGeo = useMemo(() => new THREE.TubeGeometry(dropCurve, 44, 0.275, 24, false), [dropCurve]);
+  const dropTubeCoreGeo = useMemo(() => new THREE.TubeGeometry(dropCurve, 32, 0.036, 10, false), [dropCurve]);
 
   // 正面双黄铜咬合齿轮
   const gearBigGeo = useMemo(() => createClockworkGearGeometry(0.24, 0.085, 14, 0.042), []);
@@ -1528,20 +1528,20 @@ function CelestialGachaMachine3D({
           <meshStandardMaterial color="#E6BC6E" metalness={0.94} roughness={0.2} />
         </mesh>
 
-        {/* 正面透明弧形水晶落蛋滑道管 + 内部星光核心 + 3 道黄铜管箍 */}
-        <mesh geometry={dropTubeGeo} renderOrder={3}>
+        {/* 正面外置透明弧形水晶落蛋滑道管 + 内部星光核心 + 黄铜管箍 */}
+        <mesh geometry={dropTubeGeo} renderOrder={14}>
           <meshPhysicalMaterial
-            color="#9AD6FF"
+            color="#A4DCFF"
             transparent
-            opacity={0.16}
+            opacity={0.14}
             roughness={0.02}
-            metalness={0.18}
+            metalness={0.15}
             clearcoat={1}
             clearcoatRoughness={0.02}
             depthWrite={false}
           />
         </mesh>
-        <mesh geometry={dropTubeCoreGeo}>
+        <mesh geometry={dropTubeCoreGeo} renderOrder={4}>
           <meshBasicMaterial
             ref={tubeGlowMatRef}
             color="#FFE4A4"
@@ -1552,27 +1552,38 @@ function CelestialGachaMachine3D({
             toneMapped={false}
           />
         </mesh>
-        {/* 滑道管黄铜护环与弧形拱门框 */}
-        <mesh position={[0, 1.24, 0.56]} rotation={[0.92, 0, 0]}>
-          <torusGeometry args={[0.245, 0.022, 10, 28]} />
+        {/* 滑道管黄铜护环（贴合外置管道弧度） */}
+        <mesh position={[0, 1.38, 0.94]} rotation={[1.05, 0, 0]}>
+          <torusGeometry args={[0.295, 0.024, 10, 32]} />
           <meshStandardMaterial color="#F5D38A" metalness={0.94} roughness={0.16} />
         </mesh>
-        <mesh position={[0, 0.84, 0.78]} rotation={[1.38, 0, 0]}>
-          <torusGeometry args={[0.245, 0.022, 10, 28]} />
+        <mesh position={[0, 0.88, 1.08]} rotation={[1.48, 0, 0]}>
+          <torusGeometry args={[0.295, 0.024, 10, 32]} />
           <meshStandardMaterial color="#F5D38A" metalness={0.94} roughness={0.16} />
         </mesh>
 
-        {/* 底部暖光弧形雕塑取蛋槽 */}
-        <group position={[0, 0.28, 0.8]}>
+        {/* 前方伸出的暖光弧形雕塑取蛋盘（彩蛋滚出管道后在此清晰弹跳两下！） */}
+        <group position={[0, 0.22, 1.18]}>
           <mesh rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.32, 0.036, 12, 32, Math.PI]} />
-            <meshStandardMaterial color="#F2CC7E" metalness={0.93} roughness={0.18} />
+            <torusGeometry args={[0.38, 0.038, 12, 36]} />
+            <meshStandardMaterial color="#F4CE80" metalness={0.94} roughness={0.16} />
           </mesh>
-          <mesh position={[0, -0.04, 0.02]}>
-            <cylinderGeometry args={[0.31, 0.25, 0.12, 28]} />
-            <meshPhysicalMaterial color="#1D1234" roughness={0.28} metalness={0.4} clearcoat={0.8} />
+          <mesh position={[0, -0.05, 0]}>
+            <cylinderGeometry args={[0.37, 0.28, 0.12, 32]} />
+            <meshPhysicalMaterial color="#19163A" roughness={0.22} metalness={0.45} clearcoat={0.9} />
           </mesh>
-          <pointLight position={[0, 0.12, 0.22]} color="#FFE09C" intensity={2.6} distance={3.8} decay={2} />
+          <mesh position={[0, 0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.34, 32]} />
+            <meshBasicMaterial
+              color={new THREE.Color('#FFE49C').multiplyScalar(1.15)}
+              transparent
+              opacity={0.28}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          <pointLight position={[0, 0.2, 0.25]} color="#FFE29E" intensity={3.2} distance={4.2} decay={2} />
         </group>
 
         {/* 球底中央鎏金漏斗落蛋洞口 + 6 瓣可开合机械光圈 + 金色漩涡辉光 */}
@@ -2096,7 +2107,7 @@ function HeroDispensedCapsule3D({
   }, []);
 
   const trayRestPos = useMemo(
-    () => new THREE.Vector3(0, MACHINE_BASE_Y + 0.34, MACHINE_Z + 0.82),
+    () => new THREE.Vector3(0, MACHINE_BASE_Y + 0.42, MACHINE_Z + 1.18),
     [],
   );
   const heroCenter = useMemo(() => new THREE.Vector3(0, 0.28, 2.55), []);
@@ -2270,32 +2281,31 @@ function HeroDispensedCapsule3D({
         if (store.stage === 'dispensing') {
           const age = dispenseAgeRef.current;
           if (age <= PHASE_TUBE_END) {
-            // 阶段 B：沿透明水晶滑道管清晰滚落！
+            // 阶段 B：沿外置透明水晶滑道管清晰滚落（100% 不被机身遮挡，一眼看清！）
             const u = clamp01((age - PHASE_TUBE_START) / (PHASE_TUBE_END - PHASE_TUBE_START));
-            // 重力加速滚落感
-            const gravU = u * u * 0.45 + u * 0.55;
+            const gravU = u * u * 0.42 + u * 0.58;
             worldDropCurve.getPoint(gravU, rootRef.current.position);
-            rootRef.current.rotation.set(u * Math.PI * 4.5, u * Math.PI * 2.4, u * 1.2);
-            rootRef.current.scale.setScalar(0.32);
+            rootRef.current.rotation.set(u * Math.PI * 4.8, u * Math.PI * 2.6, u * 1.1);
+            rootRef.current.scale.setScalar(0.41);
           } else if (age <= PHASE_TRAY_END) {
-            // 阶段 C：落入取蛋槽清脆弹跳两下
+            // 阶段 C：掉出管道落入前方取蛋盘，清脆弹跳两下并稳稳停住一瞬
             const u = clamp01((age - PHASE_TUBE_END) / (PHASE_TRAY_END - PHASE_TUBE_END));
-            const bounce = Math.abs(Math.sin(u * Math.PI * 2)) * (1 - u) * 0.24;
+            const bounce = Math.abs(Math.sin(u * Math.PI * 2.0)) * Math.pow(1 - u, 1.35) * 0.34;
             rootRef.current.position.set(
               trayRestPos.x,
               trayRestPos.y + bounce,
-              trayRestPos.z + u * 0.08,
+              trayRestPos.z + Math.sin(u * Math.PI) * 0.06,
             );
-            rootRef.current.rotation.set(u * 2.2, u * 3.1, 0);
-            rootRef.current.scale.setScalar(0.33 + u * 0.06);
+            rootRef.current.rotation.set((1 - u) * 1.8, u * 3.4, 0);
+            rootRef.current.scale.setScalar(0.42 + u * 0.04);
           } else {
-            // 阶段 D：从取蛋槽优雅跃起飞到镜头正前方特写！
+            // 阶段 D：从取蛋盘优雅跃起飞到镜头正前方聚焦结界！
             const u = clamp01((age - PHASE_TRAY_END) / (PHASE_LEAP_END - PHASE_TRAY_END));
             const eased = easeOutCubic(u);
             rootRef.current.position.lerpVectors(trayRestPos, heroCenter, eased);
-            rootRef.current.position.y += Math.sin(u * Math.PI) * 0.65;
+            rootRef.current.position.y += Math.sin(u * Math.PI) * 0.72;
             rootRef.current.rotation.set(u * Math.PI * 2.0, u * Math.PI * 2.0, 0.14 * (1 - u));
-            rootRef.current.scale.setScalar(THREE.MathUtils.lerp(0.39, 1.0, eased));
+            rootRef.current.scale.setScalar(THREE.MathUtils.lerp(0.46, 1.0, eased));
           }
         } else {
           // 镜头正中近景悬停 + 拉扯蓄力微颤
@@ -2691,10 +2701,14 @@ function GachaCameraRig({ elapsedRef }: { elapsedRef: React.MutableRefObject<num
       );
       desiredTarget.set(0, THREE.MathUtils.lerp(1.25, 0.22, p), MACHINE_Z);
     } else if (stage === 'dispensing' && dispenseAgeRef.current >= 0 && dispenseAgeRef.current < PHASE_TRAY_END) {
-      // 落蛋特写微推镜头：清晰跟拍彩蛋被吸入底部洞口并滑过正面透明水晶管！
+      // 落蛋特写微推镜头：清晰跟拍彩蛋被吸入底部洞口 → 滚过外置透明水晶管 → 掉进前方取蛋盘弹跳！
       const dropU = clamp01(dispenseAgeRef.current / PHASE_TRAY_END);
-      desiredPos.set(bx * 0.3, THREE.MathUtils.lerp(0.25, -0.58, dropU), safeHeroZ - 1.35);
-      desiredTarget.set(0, THREE.MathUtils.lerp(-0.15, -1.25, dropU), MACHINE_Z + 0.35);
+      desiredPos.set(
+        bx * 0.25,
+        THREE.MathUtils.lerp(0.28, -0.72, dropU),
+        safeHeroZ - THREE.MathUtils.lerp(0.85, 1.55, dropU),
+      );
+      desiredTarget.set(0, THREE.MathUtils.lerp(0.05, -1.35, dropU), MACHINE_Z + 0.85);
     } else if (stage === 'capsule_ready' || stage === 'popping') {
       desiredPos.set(bx * 0.4, 0.3 + by * 0.35, Math.max(5.15, safeHeroZ * 0.68));
       desiredTarget.set(0, 0.28, 2.3);

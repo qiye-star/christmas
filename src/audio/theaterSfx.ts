@@ -127,11 +127,12 @@ export function playGachaLeverLockSfx(): void {
     // 0.18s: 洞口光圈开启吸力上扬
     playBellTone(ctx, now + 0.18, 440, 0.06, 0.32, 'sine');
     playBellTone(ctx, now + 0.32, 659.25, 0.065, 0.36, 'sine');
-    // 0.56s–1.18s: 彩蛋坠入透明水晶管道连续轻敲弹落
-    playBellTone(ctx, now + 0.58, 987.77, 0.068, 0.16, 'triangle');
-    playBellTone(ctx, now + 0.8, 1174.66, 0.072, 0.18, 'triangle');
-    playBellTone(ctx, now + 1.04, 880.0, 0.085, 0.24, 'sine');
-    playBellTone(ctx, now + 1.18, 523.25, 0.11, 0.28, 'triangle');
+    // 0.68s–1.60s: 彩蛋坠入外置透明水晶管道连续轻敲滚落 + 1.66s/1.92s 取蛋盘双连弹跳
+    playBellTone(ctx, now + 0.72, 987.77, 0.072, 0.16, 'triangle');
+    playBellTone(ctx, now + 1.05, 1174.66, 0.078, 0.18, 'triangle');
+    playBellTone(ctx, now + 1.38, 880.0, 0.088, 0.22, 'sine');
+    playBellTone(ctx, now + 1.66, 523.25, 0.125, 0.24, 'triangle');
+    playBellTone(ctx, now + 1.92, 659.25, 0.09, 0.22, 'triangle');
   } catch {
     // 静默降级
   }
