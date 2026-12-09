@@ -36,6 +36,7 @@ from .schemas import (
     IslandProfilePatchRequest,
     MailStatusResponse,
     PostboxReplyDTO,
+    ProfileNamesDTO,
     ReplyEmailRequest,
     ReplyEmailResponse,
     WishLanternDTO,
@@ -125,8 +126,13 @@ def get_bootstrap_state(db: Session = Depends(get_db)) -> BootstrapStateResponse
         select(PostboxReplyModel).order_by(PostboxReplyModel.created_at.desc()).limit(50)
     ).all()
 
+    cfg = get_settings()
     return BootstrapStateResponse(
         ok=True,
+        profileNames=ProfileNamesDTO(
+            recipientName=cfg.recipient_name,
+            senderName=cfg.sender_name,
+        ),
         island=IslandProfileDTO(
             visitedLandmarks=_loads_str_list(profile.visited_landmarks_json),
             redeemedCouponIds=_loads_str_list(profile.redeemed_coupon_ids_json),
@@ -236,12 +242,14 @@ def upsert_postbox_reply(
     payload: PostboxReplyDTO,
     db: Session = Depends(get_db),
 ) -> PostboxReplyDTO:
+    cfg = get_settings()
+    resolved_sender = (payload.senderName or cfg.recipient_name).strip() or cfg.recipient_name
     existing = db.get(PostboxReplyModel, payload.id)
     if existing is None:
         row = PostboxReplyModel(
             id=payload.id,
             text=payload.text,
-            sender_name=(payload.senderName or "小满").strip() or "小满",
+            sender_name=resolved_sender,
             mood_label=(payload.moodLabel or "✨ 悄悄话").strip() or "✨ 悄悄话",
             email_sent=payload.emailSent,
             created_at=payload.createdAt,
@@ -249,7 +257,7 @@ def upsert_postbox_reply(
         db.add(row)
     else:
         existing.text = payload.text
-        existing.sender_name = (payload.senderName or "小满").strip() or "小满"
+        existing.sender_name = resolved_sender
         existing.mood_label = (payload.moodLabel or "✨ 悄悄话").strip() or "✨ 悄悄话"
         existing.email_sent = payload.emailSent
         db.add(existing)
@@ -328,10 +336,12 @@ async def postbox_send_reply_email(
     forwarded_for = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
     client_ip = forwarded_for or (request.client.host if request.client else "local")
 
+    cfg = get_settings()
+    resolved_sender = (payload.senderName or cfg.recipient_name).strip() or cfg.recipient_name
     result = await run_in_threadpool(
         send_postbox_reply_email_sync,
         payload.message,
-        payload.senderName,
+        resolved_sender,
         payload.moodLabel,
         client_ip,
     )
@@ -344,7 +354,7 @@ async def postbox_send_reply_email(
             PostboxReplyModel(
                 id=reply_id,
                 text=payload.message.strip(),
-                sender_name=payload.senderName.strip() or "小满",
+                sender_name=resolved_sender,
                 mood_label=payload.moodLabel.strip() or "✨ 悄悄话",
                 email_sent=bool(result.get("sent")),
                 created_at=int(time.time() * 1000),

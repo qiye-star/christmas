@@ -23,7 +23,87 @@ import {
   createPinpointStarTexture,
 } from './treeTextures';
 import { useGachaTheaterStore } from './gachaTheaterStore';
-import type { GachaStage } from './gachaTheaterStore';
+import type { ExtendedFortune, GachaStage } from './gachaTheaterStore';
+
+type RarityTierKey = 'crimson' | 'gold' | 'violet' | 'blue';
+
+interface TierVisualSpec {
+  shellHex: string;
+  emissiveHex: string;
+  glassHex: string;
+  haloHex: string;
+  ringAHex: string;
+  ringBHex: string;
+  bgCenterHex: string;
+  bgEdgeHex: string;
+  confettiHexes: readonly [string, string, string, string, string];
+  metalness: number;
+}
+
+const TIER_VISUALS: Record<RarityTierKey, TierVisualSpec> = {
+  crimson: {
+    shellHex: '#C81434',
+    emissiveHex: '#FF365E',
+    glassHex: '#FFE0E8',
+    haloHex: '#FF6B88',
+    ringAHex: '#FF4B6E',
+    ringBHex: '#FFE28A',
+    bgCenterHex: '#420718',
+    bgEdgeHex: '#0A0208',
+    confettiHexes: ['#FF3358', '#FFE285', '#FF8BA3', '#FFF2C6', '#D91236'],
+    metalness: 0.78,
+  },
+  gold: {
+    shellHex: '#F3BF3F',
+    emissiveHex: '#FFA41B',
+    glassHex: '#FFF8D6',
+    haloHex: '#FFE688',
+    ringAHex: '#FFDE72',
+    ringBHex: '#FFF5CC',
+    bgCenterHex: '#3B2504',
+    bgEdgeHex: '#0B0703',
+    confettiHexes: ['#FFE886', '#FFBC36', '#FFF8D8', '#F2A31C', '#FFD466'],
+    metalness: 0.88,
+  },
+  violet: {
+    shellHex: '#8C44F4',
+    emissiveHex: '#B668FF',
+    glassHex: '#EFE2FF',
+    haloHex: '#D498FF',
+    ringAHex: '#C880FF',
+    ringBHex: '#F2B8FF',
+    bgCenterHex: '#280C4E',
+    bgEdgeHex: '#070316',
+    confettiHexes: ['#C882FF', '#F29EFF', '#9666FF', '#E8D2FF', '#FFE6A8'],
+    metalness: 0.52,
+  },
+  blue: {
+    shellHex: '#2476E8',
+    emissiveHex: '#4AA8FF',
+    glassHex: '#DCF2FF',
+    haloHex: '#82D6FF',
+    ringAHex: '#66C8FF',
+    ringBHex: '#C2EEFF',
+    bgCenterHex: '#09224E',
+    bgEdgeHex: '#04091A',
+    confettiHexes: ['#66CCFF', '#B0E8FF', '#4C9EFF', '#E2F6FF', '#FFE8A6'],
+    metalness: 0.44,
+  },
+};
+
+function resolveRarityTier(
+  fortune: ExtendedFortune | null,
+  isSsrFakeout: boolean,
+  ssrUpgraded: boolean,
+): RarityTierKey {
+  if (!fortune) return 'blue';
+  if (fortune.isHiddenGrand) return 'crimson';
+  if (fortune.rarity === 'SSR') {
+    return !isSsrFakeout || ssrUpgraded ? 'gold' : 'blue';
+  }
+  if (fortune.rarity === 'SR') return 'violet';
+  return 'blue';
+}
 
 const GACHA_SKY_URL = '/textures/gacha-cosmos-sky.jpg';
 const MACHINE_BASE_Y = -2.25;
@@ -743,11 +823,8 @@ function DomeCapsulesVortex3D({
       const lucky = sims[0];
       suckedStartPosRef.current.copy(lucky.pos);
       const fortune = store.activeFortune;
-      const startColorHex =
-        store.isSsrFakeout
-          ? '#4ECBFF'
-          : fortune?.accentColor ?? '#FF8EC7';
-      lucky.botColor.set(startColorHex);
+      const startTier = resolveRarityTier(fortune, store.isSsrFakeout, false);
+      lucky.botColor.set(TIER_VISUALS[startTier].shellHex);
       if (botShellRef.current) {
         botShellRef.current.setColorAt(0, lucky.botColor);
         if (botShellRef.current.instanceColor) botShellRef.current.instanceColor.needsUpdate = true;
@@ -1347,10 +1424,9 @@ function CelestialGachaMachine3D({
         dispenseAgeRef.current >= PHASE_TUBE_START - 0.1 &&
         dispenseAgeRef.current <= PHASE_TUBE_END + 0.35;
       if (inTube) {
-        const isGoldNow = store.activeFortune?.rarity === 'SSR' && store.ssrUpgraded;
-        const isSr = store.activeFortune?.rarity === 'SR';
-        tubeGlowMatRef.current.color.set(isGoldNow ? '#FFE57F' : isSr ? '#D68FFF' : '#7CEEFF');
-        tubeGlowMatRef.current.opacity = isGoldNow ? 0.78 : 0.45;
+        const tier = resolveRarityTier(store.activeFortune, store.isSsrFakeout, store.ssrUpgraded);
+        tubeGlowMatRef.current.color.set(TIER_VISUALS[tier].ringAHex);
+        tubeGlowMatRef.current.opacity = tier === 'gold' || tier === 'crimson' ? 0.82 : 0.48;
       } else {
         tubeGlowMatRef.current.color.set('#FFE4A4');
         tubeGlowMatRef.current.opacity = 0.08 + targetEnergy * 0.22;
@@ -1700,6 +1776,289 @@ function CelestialGachaMachine3D({
 }
 
 /* ------------------------------------------------------------------ */
+/* 5.5 稀有度专属 3D 星穹聚焦结界（聚焦时隔离扭蛋机，彻底杜绝背景穿帮）      */
+/* ------------------------------------------------------------------ */
+
+const FOCUS_VEIL_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const FOCUS_VEIL_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform float uOpacity;
+  uniform vec3 uCenterCol;
+  uniform vec3 uEdgeCol;
+  uniform vec3 uRayCol;
+  varying vec2 vUv;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  void main() {
+    vec2 centered = (vUv - 0.5) * 2.0;
+    float r = length(centered);
+    float angle = atan(centered.y, centered.x);
+
+    // 深邃径向星云底色
+    float grad = smoothstep(0.0, 1.12, r);
+    vec3 col = mix(uCenterCol, uEdgeCol, pow(grad, 0.85));
+
+    // 背后缓缓旋转的柔和圣光射线（衬托悬浮水晶扭蛋与 3D 星冠）
+    float raysA = 0.5 + 0.5 * sin(angle * 8.0 + uTime * 0.42);
+    float raysB = 0.5 + 0.5 * sin(angle * 14.0 - uTime * 0.28);
+    float rayMask = smoothstep(1.05, 0.1, r) * smoothstep(0.04, 0.28, r);
+    col += uRayCol * (pow(raysA, 3.0) * 0.16 + pow(raysB, 4.0) * 0.1) * rayMask;
+
+    // 中心聚光核心光晕
+    float coreGlow = exp(-r * r * 5.2);
+    col += uRayCol * coreGlow * 0.28;
+
+    // 精致远景深空微星点阵（绝不单调死黑）
+    vec2 starGrid = floor(vUv * 42.0);
+    vec2 starLocal = fract(vUv * 42.0) - 0.5;
+    float rnd = hash21(starGrid);
+    if (rnd > 0.88) {
+      float d = length(starLocal);
+      float twinkle = 0.45 + 0.55 * sin(uTime * (1.8 + rnd * 3.0) + rnd * 20.0);
+      float star = smoothstep(0.14, 0.015, d) * twinkle;
+      col += mix(vec3(1.0), uRayCol, 0.45) * star * 0.85;
+    }
+
+    gl_FragColor = vec4(col, uOpacity);
+  }
+`;
+
+function CapsuleFocusSanctuary3D({
+  focusBlendRef,
+  popToken,
+}: {
+  focusBlendRef: React.MutableRefObject<number>;
+  popToken: number;
+}) {
+  const rootRef = useRef<THREE.Group>(null);
+  const ringInnerRef = useRef<THREE.Group>(null);
+  const ringOuterRef = useRef<THREE.Mesh>(null);
+  const ringInnerMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const ringOuterMatRef = useRef<THREE.MeshBasicMaterial>(null);
+  const emberRef = useRef<THREE.Points>(null);
+  const emberMatRef = useRef<THREE.PointsMaterial>(null);
+
+  const starTex = useMemo(createPinpointStarTexture, []);
+  const lastPopRef = useRef(popToken);
+  const popWaveAgeRef = useRef(-1);
+
+  const veilUniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uOpacity: { value: 0 },
+      uCenterCol: { value: new THREE.Color(TIER_VISUALS.blue.bgCenterHex) },
+      uEdgeCol: { value: new THREE.Color(TIER_VISUALS.blue.bgEdgeHex) },
+      uRayCol: { value: new THREE.Color(TIER_VISUALS.blue.ringAHex) },
+    }),
+    [],
+  );
+
+  const veilMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: veilUniforms,
+        vertexShader: FOCUS_VEIL_VERTEX,
+        fragmentShader: FOCUS_VEIL_FRAGMENT,
+        transparent: true,
+        depthWrite: false,
+        depthTest: true,
+      }),
+    [veilUniforms],
+  );
+
+  const ringNodes = useMemo(
+    () =>
+      Array.from({ length: 8 }, (_, i) => {
+        const a = (i / 8) * Math.PI * 2;
+        return { x: Math.cos(a) * 1.02, y: Math.sin(a) * 1.02, idx: i };
+      }),
+    [],
+  );
+
+  const { emberGeo, emberSeeds } = useMemo(() => {
+    const rand = createSeededRandom(909027);
+    const count = 72;
+    const pos = new Float32Array(count * 3);
+    const list = Array.from({ length: count }, (_, i) => {
+      const x = (rand() - 0.5) * 5.2;
+      const y = -2.4 + rand() * 5.2;
+      const z = (rand() - 0.5) * 1.1;
+      pos[i * 3] = x;
+      pos[i * 3 + 1] = y;
+      pos[i * 3 + 2] = z;
+      return { x, y, z, speed: 0.25 + rand() * 0.45, phase: rand() * Math.PI * 2 };
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    return { emberGeo: g, emberSeeds: list };
+  }, []);
+
+  const targetCenterCol = useMemo(() => new THREE.Color(), []);
+  const targetEdgeCol = useMemo(() => new THREE.Color(), []);
+  const targetRayCol = useMemo(() => new THREE.Color(), []);
+
+  useEffect(() => {
+    return () => {
+      starTex.dispose();
+      veilMat.dispose();
+      emberGeo.dispose();
+    };
+  }, [starTex, veilMat, emberGeo]);
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const ct = state.clock.elapsedTime;
+    const store = useGachaTheaterStore.getState();
+
+    if (popToken !== lastPopRef.current) {
+      lastPopRef.current = popToken;
+      popWaveAgeRef.current = 0;
+    }
+    if (popWaveAgeRef.current >= 0) {
+      popWaveAgeRef.current += dt;
+      if (popWaveAgeRef.current > 1.2) popWaveAgeRef.current = -1;
+    }
+
+    const blend = focusBlendRef.current;
+    if (rootRef.current) {
+      rootRef.current.visible = blend > 0.005;
+    }
+    if (blend <= 0.005) return;
+
+    const tier = resolveRarityTier(store.activeFortune, store.isSsrFakeout, store.ssrUpgraded);
+    const spec = TIER_VISUALS[tier];
+
+    targetCenterCol.set(spec.bgCenterHex);
+    targetEdgeCol.set(spec.bgEdgeHex);
+    targetRayCol.set(spec.ringAHex);
+
+    const lerpRate = 1 - Math.exp(-8 * dt);
+    veilUniforms.uTime.value = ct;
+    veilUniforms.uOpacity.value = clamp01(blend * 1.04);
+    veilUniforms.uCenterCol.value.lerp(targetCenterCol, lerpRate);
+    veilUniforms.uEdgeCol.value.lerp(targetEdgeCol, lerpRate);
+    veilUniforms.uRayCol.value.lerp(targetRayCol, lerpRate);
+
+    // 裂壳瞬间星盘双环向外爆扩一圈光波！
+    const popExpand =
+      popWaveAgeRef.current >= 0 ? easeOutCubic(clamp01(popWaveAgeRef.current / 0.85)) : 0;
+    const ringScale = (0.72 + blend * 0.28) * (1 + popExpand * 1.35);
+    const ringAlpha = blend * (1 - popExpand * 0.82);
+
+    if (ringInnerRef.current) {
+      ringInnerRef.current.rotation.z = ct * 0.36;
+      ringInnerRef.current.scale.setScalar(ringScale);
+    }
+    if (ringOuterRef.current) {
+      ringOuterRef.current.rotation.z = -ct * 0.24;
+      ringOuterRef.current.rotation.x = 0.22 + Math.sin(ct * 0.6) * 0.08;
+      ringOuterRef.current.scale.setScalar(ringScale * 1.04);
+    }
+    if (ringInnerMatRef.current) {
+      ringInnerMatRef.current.color.set(spec.ringAHex).multiplyScalar(1.65);
+      ringInnerMatRef.current.opacity = ringAlpha * 0.82;
+    }
+    if (ringOuterMatRef.current) {
+      ringOuterMatRef.current.color.set(spec.ringBHex).multiplyScalar(1.4);
+      ringOuterMatRef.current.opacity = ringAlpha * 0.56;
+    }
+
+    if (emberRef.current && emberMatRef.current) {
+      emberMatRef.current.color.set(spec.ringBHex);
+      emberMatRef.current.opacity = blend * 0.78;
+      const attr = emberGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < emberSeeds.length; i += 1) {
+        const s = emberSeeds[i];
+        s.y += s.speed * dt;
+        if (s.y > 2.8) s.y = -2.4;
+        attr.setXYZ(i, s.x + Math.sin(ct * 0.9 + s.phase) * 0.16, s.y, s.z);
+      }
+      attr.needsUpdate = true;
+    }
+  });
+
+  return (
+    <group ref={rootRef} visible={false}>
+      {/* 全视野深空星云与圣光射线帷幕（位于 z=0.72，干净隔绝后方扭蛋机！） */}
+      <mesh position={[0, 0.28, 0.72]} material={veilMat} renderOrder={6}>
+        <planeGeometry args={[16, 16]} />
+      </mesh>
+
+      {/* 背后慢旋双层神圣星盘法阵环（z=1.35） */}
+      <group position={[0, 0.28, 1.35]}>
+        <group ref={ringInnerRef}>
+          <mesh renderOrder={7}>
+            <torusGeometry args={[1.02, 0.015, 10, 72]} />
+            <meshBasicMaterial
+              ref={ringInnerMatRef}
+              color="#66C8FF"
+              transparent
+              opacity={0}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+          {ringNodes.map((n) => (
+            <mesh key={`focus-node-${n.idx}`} position={[n.x, n.y, 0]} renderOrder={7}>
+              <octahedronGeometry args={[0.042, 0]} />
+              <meshBasicMaterial
+                color={new THREE.Color('#FFF6D6').multiplyScalar(1.75)}
+                transparent
+                opacity={0.9}
+                blending={THREE.AdditiveBlending}
+                depthWrite={false}
+                toneMapped={false}
+              />
+            </mesh>
+          ))}
+        </group>
+
+        <mesh ref={ringOuterRef} renderOrder={7}>
+          <torusGeometry args={[1.44, 0.012, 8, 84]} />
+          <meshBasicMaterial
+            ref={ringOuterMatRef}
+            color="#C2EEFF"
+            transparent
+            opacity={0}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </mesh>
+
+        {/* 结界内缓缓上升的同色星烬微粒 */}
+        <points ref={emberRef} geometry={emberGeo} frustumCulled={false} renderOrder={7}>
+          <pointsMaterial
+            ref={emberMatRef}
+            map={starTex}
+            color="#C2EEFF"
+            size={0.11}
+            transparent
+            opacity={0}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </points>
+      </group>
+    </group>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* 6. 英雄彩蛋全连续演出：透明滑道管坠落 → 取蛋槽弹跳 → 飞跃 → 3D 宝藏绽放 */
 /* ------------------------------------------------------------------ */
 
@@ -1836,6 +2195,18 @@ function HeroDispensedCapsule3D({
       lastPopRef.current = popToken;
       popAgeRef.current = 0;
       effectOriginRef.current.copy(heroCenter);
+      // 裂壳瞬间将 160 粒彩带实时染成当前稀有度专属配色（红/金/紫/蓝）！
+      const mesh = confettiRef.current;
+      if (mesh) {
+        const tier = resolveRarityTier(store.activeFortune, store.isSsrFakeout, store.ssrUpgraded);
+        const palette = TIER_VISUALS[tier].confettiHexes;
+        const tmpCol = new THREE.Color();
+        for (let i = 0; i < CONFETTI_COUNT; i += 1) {
+          tmpCol.set(palette[i % palette.length]).multiplyScalar(1.9);
+          mesh.setColorAt(i, tmpCol);
+        }
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      }
       store.triggerCameraShake(0.12);
     }
 
@@ -1882,23 +2253,18 @@ function HeroDispensedCapsule3D({
     if (rootRef.current) {
       rootRef.current.visible = showCapsule;
       if (showCapsule) {
-        const fortune = store.activeFortune;
-        const isGoldNow = fortune?.rarity === 'SSR' && (!store.isSsrFakeout || store.ssrUpgraded);
-        const botHex = isGoldNow
-          ? '#FFD766'
-          : store.isSsrFakeout && !store.ssrUpgraded
-            ? '#4ECBFF'
-            : fortune?.accentColor ?? '#FF8EC7';
-        const glassHex = isGoldNow ? '#FFF7D6' : '#E8F7FF';
+        const tier = resolveRarityTier(store.activeFortune, store.isSsrFakeout, store.ssrUpgraded);
+        const spec = TIER_VISUALS[tier];
+        const isHighTier = tier === 'gold' || tier === 'crimson';
 
         if (topMatRef.current && botMatRef.current) {
-          topMatRef.current.color.set(glassHex);
-          botMatRef.current.color.set(botHex);
-          botMatRef.current.emissive.set(isGoldNow ? '#FFAE2B' : botHex);
-          botMatRef.current.emissiveIntensity = isGoldNow
-            ? 0.52 + smoothPullRef.current * 0.72
-            : 0.18 + smoothPullRef.current * 0.55;
-          botMatRef.current.metalness = isGoldNow ? 0.88 : 0.42;
+          topMatRef.current.color.set(spec.glassHex);
+          botMatRef.current.color.set(spec.shellHex);
+          botMatRef.current.emissive.set(spec.emissiveHex);
+          botMatRef.current.emissiveIntensity = isHighTier
+            ? 0.56 + smoothPullRef.current * 0.72
+            : 0.24 + smoothPullRef.current * 0.58;
+          botMatRef.current.metalness = spec.metalness;
         }
 
         if (store.stage === 'dispensing') {
@@ -1971,11 +2337,13 @@ function HeroDispensedCapsule3D({
         if (coreHaloRef.current) {
           const glowStrength = popping
             ? Math.max(0, 1 - popAgeRef.current / 0.7)
-            : smoothPullRef.current * 0.95 + (isGoldNow ? 0.38 : 0.18);
+            : smoothPullRef.current * 0.95 + (isHighTier ? 0.42 : 0.22);
           coreHaloRef.current.visible = glowStrength > 0.03;
           const s = 0.8 + glowStrength * 2.45;
           coreHaloRef.current.scale.set(s, s, 1);
-          (coreHaloRef.current.material as THREE.SpriteMaterial).opacity = Math.min(1, glowStrength);
+          const haloMat = coreHaloRef.current.material as THREE.SpriteMaterial;
+          haloMat.color.set(spec.haloHex);
+          haloMat.opacity = Math.min(1, glowStrength);
         }
 
         // 管内坠落彗星光晕尾焰
@@ -1984,11 +2352,9 @@ function HeroDispensedCapsule3D({
           trailSpriteRef.current.visible = showTrail;
           if (showTrail) {
             trailSpriteRef.current.position.copy(rootRef.current.position);
-            const ts = isGoldNow ? 1.35 : 0.85;
+            const ts = isHighTier ? 1.38 : 0.88;
             trailSpriteRef.current.scale.set(ts, ts, 1);
-            (trailSpriteRef.current.material as THREE.SpriteMaterial).color.set(
-              isGoldNow ? '#FFE588' : '#96EFFF',
-            );
+            (trailSpriteRef.current.material as THREE.SpriteMaterial).color.set(spec.haloHex);
           }
         }
       } else if (trailSpriteRef.current) {
@@ -2063,21 +2429,21 @@ function HeroDispensedCapsule3D({
     <group>
       <group ref={rootRef} visible={false}>
         {/* 高透光学水晶上半壳（清晰看到里面的 3D 发光星冠宝藏！） */}
-        <mesh ref={topHalfRef} geometry={topGeo} renderOrder={5}>
+        <mesh ref={topHalfRef} geometry={topGeo} renderOrder={12}>
           <meshPhysicalMaterial
             ref={topMatRef}
             color="#E8F7FF"
             transparent
-            opacity={0.34}
-            roughness={0.04}
+            opacity={0.32}
+            roughness={0.03}
             metalness={0.08}
             clearcoat={1}
-            clearcoatRoughness={0.03}
+            clearcoatRoughness={0.02}
             depthWrite={false}
           />
         </mesh>
         {/* 珠光金属下半壳 */}
-        <mesh ref={botHalfRef} geometry={botGeo}>
+        <mesh ref={botHalfRef} geometry={botGeo} renderOrder={10}>
           <meshPhysicalMaterial
             ref={botMatRef}
             color="#FF8EC7"
@@ -2381,7 +2747,11 @@ export default function GachaStage3D() {
 
   const elapsedRef = useRef(0);
   const lastReplayRef = useRef(replayToken);
+  const lastDispenseRef = useRef(dispenseToken);
+  const dispenseAgeRef = useRef(-1);
   const introDoneRef = useRef(false);
+  const focusBlendRef = useRef(0);
+  const machineStageGroupRef = useRef<THREE.Group>(null);
 
   useEffect(() => {
     const prevExp = gl.toneMappingExposure;
@@ -2400,10 +2770,44 @@ export default function GachaStage3D() {
     }
     elapsedRef.current += dt;
 
+    if (dispenseToken !== lastDispenseRef.current) {
+      lastDispenseRef.current = dispenseToken;
+      dispenseAgeRef.current = 0;
+    }
+    const curStage = useGachaTheaterStore.getState().stage;
+    if (dispenseAgeRef.current >= 0) {
+      dispenseAgeRef.current += dt;
+      if (curStage === 'idle' || curStage === 'intro') dispenseAgeRef.current = -1;
+    }
+
     if (!introDoneRef.current && elapsedRef.current >= INTRO_DURATION) {
       introDoneRef.current = true;
-      if (useGachaTheaterStore.getState().stage === 'intro') {
+      if (curStage === 'intro') {
         setStage('idle');
+      }
+    }
+
+    // 聚焦平滑切换：当扭蛋从取蛋槽跃起飞向镜头（age >= PHASE_TRAY_END）及开奖/看卡阶段，
+    // 优雅隐去后方扭蛋机并展开稀有度专属 3D 星穹聚焦结界，彻底消除透明蛋壳背景穿帮！
+    const wantsFocus =
+      curStage === 'capsule_ready' ||
+      curStage === 'popping' ||
+      curStage === 'revealed' ||
+      (curStage === 'dispensing' && dispenseAgeRef.current >= PHASE_TRAY_END);
+    focusBlendRef.current = THREE.MathUtils.damp(
+      focusBlendRef.current,
+      wantsFocus ? 1 : 0,
+      7.2,
+      dt,
+    );
+
+    if (machineStageGroupRef.current) {
+      // 帷幕完全遮蔽（> 0.94）后直接隐藏扭蛋机，性能更轻且 100% 杜绝透视穿帮
+      const showMachine = focusBlendRef.current < 0.94;
+      machineStageGroupRef.current.visible = showMachine;
+      if (showMachine) {
+        const shrink = 1 - focusBlendRef.current * 0.12;
+        machineStageGroupRef.current.scale.setScalar(shrink);
       }
     }
   });
@@ -2415,15 +2819,18 @@ export default function GachaStage3D() {
       <directionalLight position={[-7, 5, -2]} intensity={1.05} color="#7CE4FF" />
       <directionalLight position={[0, -2.5, 6.5]} intensity={0.65} color="#FFE09C" />
 
-      <GachaCosmosSkyDome />
-      <ColossalArmillarySanctuary3D />
-      <CosmicStardust3D />
-      <CelestialGachaMachine3D
-        elapsedRef={elapsedRef}
-        knockToken={knockToken}
-        leverBounceToken={leverBounceToken}
-        dispenseToken={dispenseToken}
-      />
+      <group ref={machineStageGroupRef}>
+        <GachaCosmosSkyDome />
+        <ColossalArmillarySanctuary3D />
+        <CosmicStardust3D />
+        <CelestialGachaMachine3D
+          elapsedRef={elapsedRef}
+          knockToken={knockToken}
+          leverBounceToken={leverBounceToken}
+          dispenseToken={dispenseToken}
+        />
+      </group>
+      <CapsuleFocusSanctuary3D focusBlendRef={focusBlendRef} popToken={popToken} />
       <HeroDispensedCapsule3D dispenseToken={dispenseToken} popToken={popToken} />
       <GachaCameraRig elapsedRef={elapsedRef} />
     </group>

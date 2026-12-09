@@ -4,10 +4,19 @@
  * 默认内置一套完整中文示例数据，替换昵称/照片/语音/暗号即可送给朋友。
  */
 
+import {
+  INITIAL_RECIPIENT_NAME,
+  INITIAL_SENDER_NAME,
+  useProfileNamesStore,
+} from '../state/useProfileNamesStore';
+
 export interface GiftConfig {
   recipient: {
     nickname: string;
     welcomeSubtitle: string;
+  };
+  sender: {
+    name: string;
   };
   newYearTargetIso: string; // 默认 "2027-01-01T00:00:00+08:00"
   treeQuotes: Array<{ id: string; tag: string; text: string; color: string }>;
@@ -83,8 +92,11 @@ export interface GiftConfig {
 
 export const giftConfig: GiftConfig = {
   recipient: {
-    nickname: '小满',
+    nickname: INITIAL_RECIPIENT_NAME,
     welcomeSubtitle: '欢迎登岛，提灯的人。这里藏着 2027 的第一束光。',
+  },
+  sender: {
+    name: INITIAL_SENDER_NAME,
   },
 
   newYearTargetIso: '2027-01-01T00:00:00+08:00',
@@ -323,7 +335,7 @@ export const giftConfig: GiftConfig = {
         '所以新的一年，我不祝你一帆风顺，因为那太不真实。我祝你遇到风浪的时候，记得自己会游泳；遇到好事的时候，记得第一时间来炫耀；遇到烂人的时候，记得你身后还站着一个我。',
         '岛上还有一封信，要等到零点之后，或者你答对我设的小暗号才能拆。别急着找答案，先好好看看沿途的灯。',
       ],
-      signature: '—— 你的老朋友，星境守灯人',
+      signature: `—— 你的老朋友，${INITIAL_SENDER_NAME}`,
     },
     secretLetter: {
       title: '零点之后才能拆的信',
@@ -336,14 +348,14 @@ export const giftConfig: GiftConfig = {
         '2027 年，愿你有说走就走的底气，也有随时停下来的权利。愿你被这个世界温柔以待，如果没有，就回来找我，我们一起对它不讲武德。',
         '最后一件事：不管以后我们各自走到哪里，这座岛上的灯，永远给你留一盏。',
       ],
-      signature: '—— 零点后依然在线的守灯人',
+      signature: `—— 零点后依然在线的 ${INITIAL_SENDER_NAME}`,
     },
   },
 
   seedWishes: [
     {
       id: 'seed-wish-gentle',
-      author: '小满',
+      author: INITIAL_RECIPIENT_NAME,
       text: '2027，少一点内耗，多一点好吃的。',
       color: '#FFD875',
     },
@@ -382,3 +394,28 @@ export const giftConfig: GiftConfig = {
     finaleUrl: '/videos/finale-2027.mp4',
   },
 };
+
+/** 同步后端 `.env` 配置的收件人/写信人名称到全局配置与响应式 Store。 */
+export function applyRuntimeProfileNames(names?: {
+  recipientName?: string;
+  senderName?: string;
+}): void {
+  if (!names) return;
+  const nextRecipient = names.recipientName?.trim();
+  const nextSender = names.senderName?.trim();
+  if (nextRecipient) {
+    giftConfig.recipient.nickname = nextRecipient;
+    if (giftConfig.seedWishes[0]) {
+      giftConfig.seedWishes[0].author = nextRecipient;
+    }
+  }
+  if (nextSender) {
+    giftConfig.sender.name = nextSender;
+    giftConfig.letters.openLetter.signature = `—— 你的老朋友，${nextSender}`;
+    giftConfig.letters.secretLetter.signature = `—— 零点后依然在线的 ${nextSender}`;
+  }
+  useProfileNamesStore.getState().setNames({
+    recipientName: nextRecipient,
+    senderName: nextSender,
+  });
+}

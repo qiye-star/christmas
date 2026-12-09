@@ -36,6 +36,7 @@ import {
 } from '../audio/theaterSfx';
 import { giftConfig } from '../config/giftConfig';
 import { useIslandStore, verifySecretAnswer } from '../state/useIslandStore';
+import { useProfileNamesStore } from '../state/useProfileNamesStore';
 import { usePostboxTheaterStore } from './postboxTheaterStore';
 
 const LETTER_ANNOTATIONS: ReadonlyArray<{ phrase: string; note: string }> = [
@@ -358,6 +359,7 @@ function LuxuryStationeryCard({
   onClose: () => void;
 }) {
   const isLight = variant === 'open';
+  const recipientName = useProfileNamesStore((s) => s.recipientName);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, sheenX: 50, sheenY: 30 });
   const [activeAnnotation, setActiveAnnotation] = useState<FloatingAnnotation | null>(null);
   const setMood = usePostboxTheaterStore((s) => s.setMood);
@@ -483,8 +485,8 @@ function LuxuryStationeryCard({
                 }`}
               >
                 {variant === 'open'
-                  ? `亲爱的 ${giftConfig.recipient.nickname}：`
-                  : `致 零点后的 ${giftConfig.recipient.nickname}：`}
+                  ? `亲爱的 ${recipientName}：`
+                  : `致 零点后的 ${recipientName}：`}
               </h2>
               <div
                 className={`mt-1 h-[1.5px] w-20 rounded-full ${
@@ -721,8 +723,16 @@ export default function PostboxScene() {
   const [chainBreaking, setChainBreaking] = useState(false);
   const [unsealPhaseText, setUnsealPhaseText] = useState<string | null>(null);
 
+  const recipientName = useProfileNamesStore((s) => s.recipientName);
   const [replyText, setReplyText] = useState('');
-  const [replySenderName, setReplySenderName] = useState<string>(giftConfig.recipient.nickname);
+  const [replySenderName, setReplySenderName] = useState<string>(recipientName);
+  const replySenderEditedRef = useRef(false);
+
+  useEffect(() => {
+    if (!replySenderEditedRef.current) {
+      setReplySenderName(recipientName);
+    }
+  }, [recipientName]);
   const [replyMoodStamp, setReplyMoodStamp] = useState<string>(REPLY_MOOD_STAMPS[1]);
   const [replyDeliveringText, setReplyDeliveringText] = useState<string | null>(null);
   const [showSavedReplies, setShowSavedReplies] = useState(false);

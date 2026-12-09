@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 class ReplyEmailRequest(BaseModel):
     replyId: Optional[str] = Field(default=None, max_length=80, description="关联回信 ID（用于同步更新 SQLite）")
     message: str = Field(..., min_length=1, max_length=1200, description="回信正文内容")
-    senderName: str = Field(default="小满", max_length=32, description="落款署名")
+    senderName: Optional[str] = Field(default=None, max_length=32, description="落款署名（留空默认取 RECIPIENT_NAME）")
     moodLabel: str = Field(default="✨ 悄悄话", max_length=32, description="心情邮戳标签")
 
 
@@ -56,7 +56,7 @@ class WishLanternDTO(BaseModel):
 class PostboxReplyDTO(BaseModel):
     id: str = Field(..., min_length=1, max_length=80)
     text: str = Field(..., min_length=1, max_length=1200)
-    senderName: Optional[str] = Field(default="小满", max_length=64)
+    senderName: Optional[str] = Field(default=None, max_length=64)
     moodLabel: Optional[str] = Field(default="✨ 悄悄话", max_length=64)
     emailSent: bool = False
     createdAt: int
@@ -96,8 +96,14 @@ class GachaSpinRecordRequest(BaseModel):
     createdAt: int
 
 
+class ProfileNamesDTO(BaseModel):
+    recipientName: str
+    senderName: str
+
+
 class BootstrapStateResponse(BaseModel):
     ok: bool = True
+    profileNames: ProfileNamesDTO
     island: IslandProfileDTO
     wishes: List[WishLanternDTO] = Field(default_factory=list)
     postboxReplies: List[PostboxReplyDTO] = Field(default_factory=list)

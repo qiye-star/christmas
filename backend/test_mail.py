@@ -10,10 +10,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from backend.config import get_settings
 from backend.mail_service import get_mail_status, send_postbox_reply_email_sync
 
 
 def main() -> int:
+    cfg = get_settings()
     status = get_mail_status()
     print("[极光邮筒 FastAPI 邮件自检] 当前配置状态:", json.dumps(status, ensure_ascii=False))
 
@@ -32,7 +34,7 @@ def main() -> int:
             "当你看到这封带着烫金边框与红蜡徽章的星夜信纸时，说明 QQ 邮箱 SMTP 已彻底连通！\n"
             "2027 一起去吃火锅吧 ✦"
         ),
-        sender_name="小满（测试信使）",
+        sender_name=f"{cfg.recipient_name}（测试信使）",
         mood_label="🎆 跨年许愿",
         client_ip="cli-test",
         bypass_rate_limit=True,

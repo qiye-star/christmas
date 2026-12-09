@@ -1,10 +1,10 @@
 /**
- * 🎰 3D 星穹天球仪扭蛋圣殿交互层 v2（叠加于 `GachaStage3D` 上方）。
+ * 🎰 3D 星穹天球仪扭蛋圣殿交互层 v3（叠加于 `GachaStage3D` 上方）。
  *
  * - 极简零文字干扰舞台：彻底清空底部冗余提示小字与突兀圆形按键，将 100% 视野留给 3D 巨型水晶天球仪与星穹大殿；
- * - 右侧实体质感机械下拉杆（`TactileLeverControl`）：红金宝石握柄 + 向下流光脉冲箭头纯视觉引导，下拉 1:1 同步驱动 3D 机身拉杆与棘轮音效（支持半拉弹簧回弹 & 轻点自动顺滑下拉）；
- * - 待机自由赏机手势：在水晶球区域左右轻滑可小角度环绕欣赏 30 颗彩蛋与黄铜咬合齿轮，轻拍玻璃触发星风冲击洗牌；
- * - 掰裂开奖 + 3D 微倾全息镭射收藏卡（支持高清 PNG 导出）+ SQLite 持久化盲盒图鉴柜与 10/10 隐藏终极签。
+ * - 右侧实体质感机械下拉杆（`TactileLeverControl`）：红金宝石握柄 + 向下流光脉冲箭头纯视觉引导，下拉 1:1 同步驱动 3D 机身拉杆与棘轮音效；
+ * - 聚焦专属结界 + 四档高定视觉阶梯卡片：**红 (SSR+ 帝王绯红) > 金 (SSR 纯金传奇) > 紫 (SR 幻紫极光) > 蓝 (R 星海湛蓝)**；
+ * - 收件人名称全局字段化（读取 `useProfileNamesStore`，与 `.env` 及后端 QQ 邮箱实时联动）。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -33,6 +33,7 @@ import {
 } from '../audio/theaterSfx';
 import { giftConfig } from '../config/giftConfig';
 import { useIslandStore } from '../state/useIslandStore';
+import { useProfileNamesStore } from '../state/useProfileNamesStore';
 import {
   GRAND_HIDDEN_FORTUNE,
   enrichFortune,
@@ -44,53 +45,191 @@ const LEVER_TRAVEL_PX = 128;
 const LEVER_LOCK_THRESHOLD = 0.9;
 const SHELL_PULL_THRESHOLD_PX = 68;
 
-const RARITY_META: Record<
-  ExtendedFortune['rarity'],
-  {
-    label: string;
-    cardBg: string;
-    borderClass: string;
-    badgeClass: string;
-    titleClass: string;
-    bodyClass: string;
-    metaClass: string;
-  }
-> = {
-  SSR: {
-    label: 'SSR · 欧皇限定',
+type CardTierKey = 'SSR+' | 'SSR' | 'SR' | 'R';
+
+interface CardTierVisual {
+  label: string;
+  cardBg: string;
+  borderClass: string;
+  innerFrameClass: string;
+  badgeClass: string;
+  titleClass: string;
+  bodyClass: string;
+  metaClass: string;
+  dosBoxClass: string;
+  dosTagClass: string;
+  dontsTagClass: string;
+  dividerClass: string;
+  cornerColor: string;
+  strokeColor: string;
+  hintPillClass: string;
+  collectionTagStyle: { bg: string; color: string; border: string };
+}
+
+/** 严格等级视觉阶梯：红 (SSR+) > 金 (SSR 纯金) > 紫 (SR 幻紫) > 蓝 (R 星蓝) */
+const TIER_CARD_META: Record<CardTierKey, CardTierVisual> = {
+  'SSR+': {
+    label: 'SSR+ · 绯红至尊隐藏签',
     cardBg:
-      'bg-[linear-gradient(155deg,#12142A_0%,#25193B_44%,#0E1022_100%)] text-amber-50',
+      'bg-[linear-gradient(148deg,#4E0515_0%,#A6112E_34%,#74081F_68%,#2C020B_100%)] text-amber-50',
     borderClass:
-      'border-amber-300/75 shadow-[0_26px_74px_rgba(0,0,0,0.74),0_0_48px_rgba(255,212,110,0.38)]',
-    badgeClass: 'border-amber-200/75 bg-amber-300/22 text-amber-100',
+      'border-[#FFD98A]/90 shadow-[0_28px_78px_rgba(0,0,0,0.82),0_0_58px_rgba(255,54,94,0.52),0_0_26px_rgba(255,216,120,0.36)]',
+    innerFrameClass: 'border-[#FFD98A]/55',
+    badgeClass:
+      'border-[#FFE09A]/85 bg-gradient-to-r from-[#7E0A22]/90 to-[#B81C3A]/90 text-[#FFF2C4] shadow-[0_0_16px_rgba(255,204,112,0.35)]',
     titleClass:
-      'bg-gradient-to-r from-[#FFF6CC] via-[#FFD478] to-[#98ECFF] bg-clip-text text-transparent',
-    bodyClass: 'text-amber-50/95',
-    metaClass: 'text-amber-200/85',
+      'bg-gradient-to-r from-[#FFF8DC] via-[#FFD87A] to-[#FFB3C6] bg-clip-text text-transparent drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]',
+    bodyClass: 'text-[#FFF4EB]/96',
+    metaClass: 'text-[#FFE0A6]/90',
+    dosBoxClass: 'border-[#FFD98A]/35 bg-[#2A040D]/55 text-[#FFF3EA]',
+    dosTagClass: 'bg-amber-300/25 text-amber-200 border border-amber-200/40',
+    dontsTagClass: 'bg-rose-400/25 text-rose-200 border border-rose-300/40',
+    dividerClass: 'border-[#FFD98A]/25',
+    cornerColor: '#FFE096',
+    strokeColor: '#FF5C7A',
+    hintPillClass: 'border-rose-300/65 bg-[#460716]/75 text-amber-100',
+    collectionTagStyle: {
+      bg: 'rgba(220, 28, 66, 0.28)',
+      color: '#FF7D96',
+      border: 'rgba(255, 196, 128, 0.72)',
+    },
+  },
+  SSR: {
+    label: 'SSR · 纯金欧皇限定',
+    cardBg:
+      'bg-[linear-gradient(142deg,#FFF6C8_0%,#F3C756_26%,#CE8E22_58%,#F7D678_84%,#B87816_100%)] text-[#361C03]',
+    borderClass:
+      'border-[#FFF8DC] shadow-[0_28px_74px_rgba(0,0,0,0.76),0_0_56px_rgba(255,204,72,0.55),inset_0_1px_2px_rgba(255,255,255,0.85)]',
+    innerFrameClass: 'border-[#5E3506]/40',
+    badgeClass:
+      'border-[#6B3E07]/45 bg-[#3B2004]/85 text-[#FFEBA8] shadow-[0_2px_10px_rgba(92,50,4,0.28)]',
+    titleClass: 'text-[#3A1B02] drop-shadow-[0_1px_0_rgba(255,248,214,0.7)]',
+    bodyClass: 'text-[#422306] font-medium',
+    metaClass: 'text-[#5C3409]',
+    dosBoxClass: 'border-[#6E400A]/30 bg-[#FFF9E2]/55 text-[#3B2005]',
+    dosTagClass: 'bg-[#1D5E3A]/15 text-[#14532D] border border-[#1D5E3A]/30',
+    dontsTagClass: 'bg-[#8F1D2C]/15 text-[#7F1D1D] border border-[#8F1D2C]/30',
+    dividerClass: 'border-[#6E400A]/25',
+    cornerColor: '#5B3206',
+    strokeColor: '#FFE488',
+    hintPillClass: 'border-amber-200/80 bg-[#3B2404]/78 text-amber-100',
+    collectionTagStyle: {
+      bg: 'rgba(245, 194, 66, 0.28)',
+      color: '#FFE07A',
+      border: 'rgba(255, 218, 114, 0.55)',
+    },
   },
   SR: {
-    label: 'SR · 好运加倍',
+    label: 'SR · 幻紫好运加倍',
     cardBg:
-      'bg-[linear-gradient(155deg,#16153E_0%,#2A1B56_48%,#100E2E_100%)] text-fuchsia-50',
+      'bg-[linear-gradient(150deg,#1F0B4A_0%,#4F1C96_46%,#270E58_82%,#140730_100%)] text-purple-50',
     borderClass:
-      'border-fuchsia-300/60 shadow-[0_24px_68px_rgba(0,0,0,0.68),0_0_38px_rgba(196,136,255,0.3)]',
-    badgeClass: 'border-fuchsia-200/60 bg-fuchsia-400/22 text-fuchsia-100',
-    titleClass: 'text-fuchsia-100',
-    bodyClass: 'text-slate-100/95',
-    metaClass: 'text-fuchsia-200/80',
+      'border-purple-300/75 shadow-[0_24px_68px_rgba(0,0,0,0.72),0_0_44px_rgba(176,102,255,0.42)]',
+    innerFrameClass: 'border-purple-200/35',
+    badgeClass: 'border-purple-200/65 bg-purple-400/24 text-purple-100',
+    titleClass:
+      'bg-gradient-to-r from-[#FAF0FF] via-[#D8B4FF] to-[#FFA8E8] bg-clip-text text-transparent',
+    bodyClass: 'text-purple-50/94',
+    metaClass: 'text-purple-200/85',
+    dosBoxClass: 'border-purple-200/20 bg-[#12062B]/48 text-purple-50/92',
+    dosTagClass: 'bg-emerald-400/20 text-emerald-200 border border-emerald-300/30',
+    dontsTagClass: 'bg-fuchsia-400/22 text-fuchsia-200 border border-fuchsia-300/30',
+    dividerClass: 'border-purple-200/18',
+    cornerColor: '#D8B4FF',
+    strokeColor: '#D08CFF',
+    hintPillClass: 'border-purple-300/60 bg-[#250D4F]/75 text-purple-100',
+    collectionTagStyle: {
+      bg: 'rgba(164, 92, 255, 0.24)',
+      color: '#D4A5FF',
+      border: 'rgba(196, 146, 255, 0.45)',
+    },
   },
   R: {
-    label: 'R · 日常小确幸',
+    label: 'R · 星海湛蓝确幸',
     cardBg:
-      'bg-[linear-gradient(158deg,#FFFDF7_0%,#F6EFE0_54%,#E8F5F3_100%)] text-[#2C2420]',
+      'bg-[linear-gradient(152deg,#091B42_0%,#15458C_48%,#0C295E_84%,#071430_100%)] text-sky-50',
     borderClass:
-      'border-[#D9BA82]/85 shadow-[0_24px_64px_rgba(0,0,0,0.62),0_0_32px_rgba(124,231,207,0.24)]',
-    badgeClass: 'border-teal-700/35 bg-teal-600/12 text-teal-900',
-    titleClass: 'text-[#28326B]',
-    bodyClass: 'text-[#3D2E28]',
-    metaClass: 'text-[#7A5E42]',
+      'border-sky-300/65 shadow-[0_22px_62px_rgba(0,0,0,0.68),0_0_36px_rgba(74,178,255,0.34)]',
+    innerFrameClass: 'border-sky-200/32',
+    badgeClass: 'border-sky-200/55 bg-sky-400/20 text-sky-100',
+    titleClass:
+      'bg-gradient-to-r from-[#F0F9FF] via-[#9AD8FF] to-[#C8F4FF] bg-clip-text text-transparent',
+    bodyClass: 'text-sky-50/94',
+    metaClass: 'text-sky-200/82',
+    dosBoxClass: 'border-sky-200/18 bg-[#06132E]/48 text-sky-50/92',
+    dosTagClass: 'bg-teal-400/20 text-teal-200 border border-teal-300/30',
+    dontsTagClass: 'bg-sky-400/20 text-sky-200 border border-sky-300/30',
+    dividerClass: 'border-sky-200/16',
+    cornerColor: '#8AD4FF',
+    strokeColor: '#66C8FF',
+    hintPillClass: 'border-sky-300/55 bg-[#091E46]/75 text-sky-100',
+    collectionTagStyle: {
+      bg: 'rgba(56, 152, 255, 0.24)',
+      color: '#8AD4FF',
+      border: 'rgba(122, 200, 255, 0.4)',
+    },
   },
 };
+
+function resolveCardTierKey(fortune: ExtendedFortune | null | undefined): CardTierKey {
+  if (!fortune) return 'R';
+  if (fortune.isHiddenGrand) return 'SSR+';
+  return fortune.rarity;
+}
+
+/** 不同品质专属四角雕花纹饰（红/金华丽卷草纹、紫星菱、蓝星轨角标） */
+function TierCardCorners({ tier, color }: { tier: CardTierKey; color: string }) {
+  const ornate = tier === 'SSR+' || tier === 'SSR';
+  const corners = [
+    'left-3.5 top-3.5',
+    'right-3.5 top-3.5 -scale-x-100',
+    'bottom-3.5 left-3.5 -scale-y-100',
+    'bottom-3.5 right-3.5 -scale-x-100 -scale-y-100',
+  ];
+
+  return (
+    <>
+      {corners.map((pos, idx) => (
+        <svg
+          key={`corner-${tier}-${idx}`}
+          aria-hidden="true"
+          viewBox="0 0 28 28"
+          className={`pointer-events-none absolute z-20 h-6 w-6 opacity-80 ${pos}`}
+        >
+          {ornate ? (
+            <>
+              <path
+                d="M2 16 V4 C2 2.8 2.8 2 4 2 H16"
+                fill="none"
+                stroke={color}
+                strokeWidth="1.8"
+                strokeLinecap="round"
+              />
+              <path
+                d="M6 12 C6 7.5 7.5 6 12 6"
+                fill="none"
+                stroke={color}
+                strokeWidth="1.2"
+                strokeLinecap="round"
+              />
+              <circle cx="5.5" cy="5.5" r="1.7" fill={color} />
+            </>
+          ) : tier === 'SR' ? (
+            <>
+              <path d="M2 12 V2 H12" fill="none" stroke={color} strokeWidth="1.5" />
+              <path d="M7 4 L9.5 7 L7 10 L4.5 7 Z" fill={color} opacity="0.85" />
+            </>
+          ) : (
+            <>
+              <path d="M2 10 V2 H10" fill="none" stroke={color} strokeWidth="1.4" />
+              <circle cx="5" cy="5" r="1.2" fill={color} opacity="0.8" />
+            </>
+          )}
+        </svg>
+      ))}
+    </>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* 右侧实体质感机械下拉杆（纯视觉引导，无冗余小字，下拉/轻点皆可触发）      */
@@ -141,7 +280,6 @@ function TactileLeverControl({
 
     const step = (now: number) => {
       const u = Math.min(1, (now - started) / duration);
-      // 先快后紧绷的机械阻力曲线
       const p = 1 - Math.pow(1 - u, 2.2);
       setCrankProgress(p);
 
@@ -220,13 +358,11 @@ function TactileLeverControl({
           const currentP = useGachaTheaterStore.getState().crankProgress;
           draggingRef.current = false;
 
-          // 单指轻点拉杆 → 自动顺滑下拉到底触发，零学习门槛！
           if (!wasMoved && currentP < 0.12) {
             runSmoothAutoPull();
             return;
           }
 
-          // 半途松手 → 弹簧回弹 + 球内彩蛋俏皮轻震！
           setCrankProgress(0);
           setStage('idle');
           if (currentP > 0.14) {
@@ -242,21 +378,16 @@ function TactileLeverControl({
         }}
         className="relative flex h-[196px] w-[54px] cursor-grab touch-none flex-col items-center rounded-full border border-amber-200/45 bg-[linear-gradient(180deg,rgba(14,18,46,0.78)_0%,rgba(22,26,64,0.86)_52%,rgba(12,15,38,0.88)_100%)] p-1.5 shadow-[0_18px_42px_rgba(0,0,0,0.62),0_0_26px_rgba(255,216,128,0.22),inset_0_1px_1px_rgba(255,244,206,0.35)] backdrop-blur-2xl active:cursor-grabbing"
       >
-        {/* 内部精密黄铜滑槽导轨 */}
         <div className="relative h-full w-3.5 overflow-hidden rounded-full border border-amber-200/25 bg-black/55 shadow-[inset_0_2px_8px_rgba(0,0,0,0.85)]">
-          {/* 动态能量充能光柱（随下拉实时延伸变亮） */}
           <div
             style={{ height: `${Math.max(10, fillPercent)}%` }}
             className="w-full rounded-full bg-gradient-to-b from-[#FFE8A2] via-[#FF9E6D] to-[#FF5E93] opacity-90 transition-[height] duration-75"
           />
-
-          {/* 滑槽刻度线 */}
           <div className="pointer-events-none absolute inset-x-0 top-[24%] h-px bg-amber-100/25" />
           <div className="pointer-events-none absolute inset-x-0 top-[48%] h-px bg-amber-100/25" />
           <div className="pointer-events-none absolute inset-x-0 top-[72%] h-px bg-amber-100/25" />
         </div>
 
-        {/* 底部纯视觉向下流光脉冲箭头（零文字直觉引导：一眼看懂往下拉！） */}
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute bottom-3.5 flex flex-col items-center -space-y-1.5 transition-opacity duration-200 ${
@@ -280,7 +411,6 @@ function TactileLeverControl({
           ))}
         </div>
 
-        {/* 实体 3D 质感红金水晶拉杆球柄（跟手顺滑下压） */}
         <motion.div
           animate={{ y: knobTopPx }}
           transition={
@@ -290,7 +420,6 @@ function TactileLeverControl({
           }
           className="pointer-events-none absolute top-1.5 flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#FFF1BE]/90 bg-[radial-gradient(circle_at_32%_28%,#FFF7DC_0%,#FF9098_28%,#E03E78_68%,#6D1438_100%)] shadow-[0_8px_20px_rgba(0,0,0,0.58),0_0_22px_rgba(255,132,168,0.68),inset_0_-3px_6px_rgba(74,10,36,0.6)]"
         >
-          {/* 顶部高光晶体反光点 */}
           <span className="absolute left-2.5 top-1.5 h-2.5 w-3.5 -rotate-18 rounded-full bg-white/60 blur-[1px]" />
           <span className="h-2.5 w-2.5 rounded-full bg-amber-100/90 shadow-[0_0_10px_#FFF4C4]" />
         </motion.div>
@@ -352,10 +481,10 @@ function DomeInspectSurface() {
 /* ------------------------------------------------------------------ */
 
 function DragCapsulePopOverlay({
-  isGold,
+  strokeColor,
   onPop,
 }: {
-  isGold: boolean;
+  strokeColor: string;
   onPop: () => void;
 }) {
   const setShellPullProgress = useGachaTheaterStore((s) => s.setShellPullProgress);
@@ -373,8 +502,6 @@ function DragCapsulePopOverlay({
   useEffect(() => {
     return () => setShellPullProgress(0);
   }, [setShellPullProgress]);
-
-  const strokeColor = isGold ? '#FFE694' : '#96EFFF';
 
   return (
     <div
@@ -461,7 +588,7 @@ function DragCapsulePopOverlay({
 }
 
 /* ------------------------------------------------------------------ */
-/* 第三步：3D 微倾全息镭射运势收藏卡（支持一键导出高清 PNG 分享图）        */
+/* 第三步：四档高定差异化收藏卡（红 SSR+ > 纯金 SSR > 幻紫 SR > 星蓝 R）   */
 /* ------------------------------------------------------------------ */
 
 function HolographicFortuneCard({
@@ -473,13 +600,14 @@ function HolographicFortuneCard({
   onSpinAgain: () => void;
   onOpenCollection: () => void;
 }) {
+  const recipientName = useProfileNamesStore((s) => s.recipientName);
   const cardRef = useRef<HTMLDivElement>(null);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, sx: 50, sy: 30 });
   const [saving, setSaving] = useState(false);
   const [saveTip, setSaveTip] = useState<string | null>(null);
 
-  const meta = RARITY_META[fortune.rarity];
-  const isSsr = fortune.rarity === 'SSR';
+  const tier = resolveCardTierKey(fortune);
+  const meta = TIER_CARD_META[tier];
 
   const handleMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -512,6 +640,15 @@ function HolographicFortuneCard({
     }
   };
 
+  const hoverGlintBackground =
+    tier === 'SSR+'
+      ? `radial-gradient(circle 240px at ${tilt.sx}% ${tilt.sy}%, rgba(255,232,160,0.45), rgba(255,74,116,0.28) 42%, transparent 78%)`
+      : tier === 'SSR'
+        ? `radial-gradient(circle 240px at ${tilt.sx}% ${tilt.sy}%, rgba(255,255,244,0.58), rgba(255,222,120,0.26) 44%, transparent 78%)`
+        : tier === 'SR'
+          ? `radial-gradient(circle 220px at ${tilt.sx}% ${tilt.sy}%, rgba(242,190,255,0.38), rgba(168,94,255,0.22) 45%, transparent 78%)`
+          : `radial-gradient(circle 210px at ${tilt.sx}% ${tilt.sy}%, rgba(164,228,255,0.32), transparent 74%)`;
+
   return (
     <motion.div
       key={`holo-card-${fortune.id}`}
@@ -524,51 +661,66 @@ function HolographicFortuneCard({
     >
       <motion.div
         ref={cardRef}
+        data-testid="gacha-fortune-card"
+        data-rarity-tier={tier}
         onPointerMove={handleMove}
         onPointerLeave={() => setTilt({ rx: 0, ry: 0, sx: 50, sy: 30 })}
         animate={{ rotateX: tilt.rx, rotateY: tilt.ry }}
         transition={{ type: 'spring', stiffness: 260, damping: 22 }}
         className={`relative w-full overflow-hidden rounded-[1.55rem] border p-5 ${meta.cardBg} ${meta.borderClass}`}
       >
+        {/* 红卡 / 纯金卡专属斜向动态流动金属扫光 */}
+        {tier === 'SSR+' || tier === 'SSR' ? (
+          <motion.div
+            aria-hidden="true"
+            animate={{ x: ['-120%', '220%'] }}
+            transition={{ duration: 3.4, repeat: Infinity, repeatDelay: 1.4, ease: 'easeInOut' }}
+            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-1/2 -skew-x-24"
+            style={{
+              background:
+                tier === 'SSR+'
+                  ? 'linear-gradient(90deg, transparent, rgba(255,232,164,0.34), rgba(255,148,176,0.26), transparent)'
+                  : 'linear-gradient(90deg, transparent, rgba(255,255,244,0.62), rgba(255,244,196,0.35), transparent)',
+            }}
+          />
+        ) : null}
+
+        {/* 跟随指尖的等级专属光斑层 */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 z-10 mix-blend-screen transition-opacity duration-200"
-          style={{
-            background: isSsr
-              ? `radial-gradient(circle 220px at ${tilt.sx}% ${tilt.sy}%, rgba(255,232,148,0.44), rgba(124,238,255,0.22) 40%, rgba(255,136,216,0.16) 66%, transparent 78%)`
-              : `radial-gradient(circle 200px at ${tilt.sx}% ${tilt.sy}%, rgba(255,255,255,0.28), transparent 72%)`,
-          }}
+          style={{ background: hoverGlintBackground }}
         />
 
+        {/* 等级专属雕花内框 + 四角纹饰 */}
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-2.5 rounded-[1.1rem] border ${
-            fortune.rarity === 'R' ? 'border-[#C89444]/40' : 'border-amber-200/32'
-          }`}
+          className={`pointer-events-none absolute inset-2.5 rounded-[1.1rem] border ${meta.innerFrameClass}`}
         />
+        <TierCardCorners tier={tier} color={meta.cornerColor} />
 
         <div className="relative z-20">
           <div className="flex items-center justify-between gap-2">
             <span
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[0.65rem] font-semibold tracking-wider ${meta.badgeClass}`}
             >
-              {fortune.isHiddenGrand ? (
-                <Crown className="h-3 w-3 text-amber-200" />
+              {tier === 'SSR+' ? (
+                <Crown className="h-3 w-3 text-[#FFE48C]" />
               ) : (
                 <Star className="h-3 w-3" />
               )}
-              {fortune.isHiddenGrand ? 'SSR+ · 全收集隐藏终极签' : meta.label}
+              {meta.label}
             </span>
 
-            <span className={`font-mono text-[0.66rem] tracking-widest ${meta.metaClass}`}>
+            <span className={`font-mono text-[0.68rem] tracking-widest ${meta.metaClass}`}>
               {'★'.repeat(fortune.stars)}
               {'☆'.repeat(5 - fortune.stars)}
             </span>
           </div>
 
           <div className="mt-4 text-center">
-            <p className={`text-[0.6rem] uppercase tracking-[0.28em] ${meta.metaClass}`}>
-              2027 Celestial Fortune · To {giftConfig.recipient.nickname}
+            <p className={`text-[0.6rem] uppercase tracking-[0.26em] ${meta.metaClass}`}>
+              2027 Celestial Fortune · To {recipientName}
             </p>
             <h2 className={`mt-1.5 font-serif text-2xl font-bold tracking-wider ${meta.titleClass}`}>
               「{fortune.title}」
@@ -579,29 +731,25 @@ function HolographicFortuneCard({
           </div>
 
           <div
-            className={`mt-4 grid grid-cols-2 gap-2 rounded-2xl border p-2.5 text-[0.7rem] leading-5 ${
-              fortune.rarity === 'R'
-                ? 'border-[#C89444]/35 bg-white/60 text-[#4A3228]'
-                : 'border-white/12 bg-black/28 text-slate-100/92'
-            }`}
+            className={`mt-4 grid grid-cols-2 gap-2 rounded-2xl border p-2.5 text-[0.7rem] leading-5 ${meta.dosBoxClass}`}
           >
             <div>
-              <span className="inline-block rounded bg-emerald-500/20 px-1.5 py-0.5 text-[0.6rem] font-bold text-emerald-300">
+              <span className={`inline-block rounded px-1.5 py-0.5 text-[0.6rem] font-bold ${meta.dosTagClass}`}>
                 宜
               </span>
               <p className="mt-1">{fortune.dos}</p>
             </div>
-            <div className="border-l border-white/10 pl-2">
-              <span className="inline-block rounded bg-rose-500/20 px-1.5 py-0.5 text-[0.6rem] font-bold text-rose-300">
+            <div className={`border-l pl-2 ${meta.dividerClass}`}>
+              <span className={`inline-block rounded px-1.5 py-0.5 text-[0.6rem] font-bold ${meta.dontsTagClass}`}>
                 忌
               </span>
               <p className="mt-1">{fortune.donts}</p>
             </div>
           </div>
 
-          <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-white/12 pt-3 text-[0.68rem]">
+          <div className={`mt-3.5 flex items-center justify-between gap-2 border-t pt-3 text-[0.68rem] ${meta.dividerClass}`}>
             <span className={meta.metaClass}>🎁 幸运小物：{fortune.luckyItem}</span>
-            <span className={`font-mono text-[0.6rem] opacity-75 ${meta.metaClass}`}>
+            <span className={`font-mono text-[0.6rem] opacity-80 ${meta.metaClass}`}>
               2027 · 星穹扭蛋圣殿
             </span>
           </div>
@@ -714,8 +862,8 @@ export default function GachaScene() {
   }, [commitSpinAndDispense]);
 
   const handleShellPop = () => {
-    const isSsr = activeFortune?.rarity === 'SSR';
-    playGachaRevealSfx(Boolean(isSsr));
+    const isHigh = activeFortune?.rarity === 'SSR' || Boolean(activeFortune?.isHiddenGrand);
+    playGachaRevealSfx(isHigh);
     triggerShellPop();
     const id = window.setTimeout(() => {
       setStage('revealed');
@@ -727,6 +875,9 @@ export default function GachaScene() {
     () => giftConfig.fortunes.map((f) => enrichFortune(f)),
     [],
   );
+
+  const activeTier = resolveCardTierKey(activeFortune);
+  const activeTierMeta = TIER_CARD_META[activeTier];
 
   return (
     <section
@@ -778,7 +929,7 @@ export default function GachaScene() {
         </div>
       </header>
 
-      {/* 集齐 10/10 解锁终极隐藏签庆祝条 */}
+      {/* 集齐 10/10 解锁终极红卡隐藏签庆祝条 */}
       <div className="pointer-events-none relative z-40 flex justify-center px-4">
         <AnimatePresence>
           {justUnlockedGrand ? (
@@ -787,17 +938,17 @@ export default function GachaScene() {
               initial={{ opacity: 0, y: -12, scale: 0.94 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -10 }}
-              className="pointer-events-auto flex items-center gap-2 rounded-full border border-amber-200/65 bg-gradient-to-r from-[#24286A]/92 via-[#642C68]/92 to-[#8C5A1E]/92 px-4 py-1.5 text-xs text-amber-100 shadow-[0_12px_32px_rgba(0,0,0,0.55)] backdrop-blur-xl"
+              className="pointer-events-auto flex items-center gap-2 rounded-full border border-[#FFD98A]/80 bg-gradient-to-r from-[#580618]/95 via-[#9E102C]/95 to-[#6E091E]/95 px-4 py-1.5 text-xs text-amber-100 shadow-[0_12px_34px_rgba(220,24,62,0.45)] backdrop-blur-xl"
             >
-              <Crown className="h-3.5 w-3.5 text-amber-200" />
-              <span>10/10 全图鉴达成！终极隐藏签已解锁</span>
+              <Crown className="h-3.5 w-3.5 text-[#FFE28C]" />
+              <span>10/10 达成！最高品质绯红 SSR+ 隐藏签已解锁</span>
               <button
                 type="button"
                 onClick={() => {
                   dismissGrandBanner();
                   openCollectionFortune(GRAND_HIDDEN_FORTUNE);
                 }}
-                className="rounded-full bg-amber-200 px-2.5 py-0.5 text-[0.68rem] font-bold text-[#28143C]"
+                className="rounded-full bg-[#FFE28C] px-2.5 py-0.5 text-[0.68rem] font-bold text-[#4A0514]"
               >
                 拆阅
               </button>
@@ -814,14 +965,13 @@ export default function GachaScene() {
         ) : null}
       </AnimatePresence>
 
-      {/* 动态聚焦层（仅在开蛋悬停或全息卡片展开时出现） */}
+      {/* 动态聚焦层（仅在开蛋悬停或收藏卡展开时出现） */}
       <div
         className={`pointer-events-none relative z-40 flex flex-1 flex-col px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] ${
           stage === 'revealed' ? 'justify-center pb-5' : 'justify-end'
         }`}
       >
         <AnimatePresence mode="wait">
-          {/* 英雄水晶扭蛋飞抵镜头正中 → 滑动掰裂 */}
           {stage === 'capsule_ready' ? (
             <motion.div
               key="gacha-capsule-ready"
@@ -831,20 +981,22 @@ export default function GachaScene() {
               className="pointer-events-auto mx-auto flex flex-col items-center gap-2 pb-1"
             >
               <DragCapsulePopOverlay
-                isGold={activeFortune?.rarity === 'SSR'}
+                strokeColor={activeTierMeta.strokeColor}
                 onPop={handleShellPop}
               />
               {ssrUpgraded ? (
                 <motion.span
                   initial={{ scale: 0.7, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
-                  className="rounded-full border border-amber-200/80 bg-gradient-to-r from-[#8C5210]/92 to-[#2E4898]/92 px-3.5 py-1 text-[0.68rem] font-bold tracking-widest text-amber-100 shadow-[0_0_26px_rgba(255,216,118,0.62)]"
+                  className="rounded-full border border-[#FFF2BE]/90 bg-gradient-to-r from-[#B87714]/95 via-[#EBB644]/95 to-[#B87714]/95 px-3.5 py-1 text-[0.68rem] font-bold tracking-widest text-[#3A1C02] shadow-[0_0_28px_rgba(255,212,96,0.68)]"
                 >
-                  🌟 SSR 金光反转！
+                  🌟 SSR 纯金反转！
                 </motion.span>
               ) : null}
-              <div className="pointer-events-none inline-flex items-center gap-1.5 rounded-full border border-amber-200/40 bg-black/52 px-4 py-1.5 text-xs font-medium tracking-widest text-amber-100 backdrop-blur-xl">
-                <Move className="h-3.5 w-3.5 text-amber-200" />
+              <div
+                className={`pointer-events-none inline-flex items-center gap-1.5 rounded-full border px-4 py-1.5 text-xs font-medium tracking-widest backdrop-blur-xl ${activeTierMeta.hintPillClass}`}
+              >
+                <Move className="h-3.5 w-3.5" />
                 <span>
                   {shellPullProgress > 0.05
                     ? `${Math.round(shellPullProgress * 100)}%`
@@ -854,7 +1006,6 @@ export default function GachaScene() {
             </motion.div>
           ) : null}
 
-          {/* 3D 全息镭射运势收藏卡 */}
           {stage === 'revealed' && activeFortune ? (
             <HolographicFortuneCard
               fortune={activeFortune}
@@ -865,7 +1016,7 @@ export default function GachaScene() {
         </AnimatePresence>
       </div>
 
-      {/* 盲盒图鉴展示柜抽屉（SQLite 永久保存） */}
+      {/* 盲盒图鉴展示柜抽屉（红 > 金 > 紫 > 蓝严格配色 + SQLite 永久保存） */}
       <AnimatePresence>
         {showCollection ? (
           <motion.div
@@ -886,7 +1037,7 @@ export default function GachaScene() {
               <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
                 <div>
                   <p className="text-[0.6rem] uppercase tracking-[0.26em] text-amber-200/75">
-                    2027 Celestial Collection · SQLite Synced
+                    红 &gt; 金 &gt; 紫 &gt; 蓝 · SQLite Synced
                   </p>
                   <h2 className="mt-0.5 text-base font-bold text-white">
                     星愿扭蛋图鉴柜 ({collectedIds.length}/{giftConfig.fortunes.length})
@@ -905,6 +1056,7 @@ export default function GachaScene() {
               <div className="mt-3 grid flex-1 grid-cols-2 gap-2 overflow-y-auto pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {allEnrichedFortunes.map((f) => {
                   const owned = collectedIds.includes(f.id);
+                  const tMeta = TIER_CARD_META[f.rarity].collectionTagStyle;
                   return (
                     <button
                       key={f.id}
@@ -914,18 +1066,21 @@ export default function GachaScene() {
                         setShowCollection(false);
                         openCollectionFortune(f);
                       }}
+                      style={{
+                        borderColor: owned ? tMeta.border : 'rgba(255,255,255,0.08)',
+                      }}
                       className={`flex flex-col items-start rounded-2xl border p-3 text-left transition ${
                         owned
-                          ? 'border-amber-200/35 bg-white/[0.07] hover:bg-white/[0.12] active:scale-[0.98]'
-                          : 'cursor-default border-white/8 bg-white/[0.02] opacity-55'
+                          ? 'bg-white/[0.06] hover:bg-white/[0.11] active:scale-[0.98]'
+                          : 'cursor-default bg-white/[0.02] opacity-55'
                       }`}
                     >
                       <div className="flex w-full items-center justify-between gap-1">
                         <span
                           className="rounded-full px-2 py-0.5 text-[0.58rem] font-bold"
                           style={{
-                            backgroundColor: owned ? `${f.accentColor}28` : 'rgba(255,255,255,0.08)',
-                            color: owned ? f.accentColor : '#94A3B8',
+                            backgroundColor: owned ? tMeta.bg : 'rgba(255,255,255,0.08)',
+                            color: owned ? tMeta.color : '#94A3B8',
                           }}
                         >
                           {f.rarity}
@@ -942,6 +1097,7 @@ export default function GachaScene() {
                   );
                 })}
 
+                {/* 第 11 格：最高品质 绯红 SSR+ 终极隐藏签 */}
                 <button
                   type="button"
                   disabled={!grandUnlocked}
@@ -951,25 +1107,25 @@ export default function GachaScene() {
                   }}
                   className={`col-span-2 flex items-center justify-between rounded-2xl border p-3 text-left transition ${
                     grandUnlocked
-                      ? 'border-amber-300/70 bg-gradient-to-r from-amber-300/20 via-sky-400/18 to-indigo-400/20 hover:brightness-110'
-                      : 'cursor-default border-dashed border-amber-200/25 bg-white/[0.02] opacity-65'
+                      ? 'border-[#FFD98A]/80 bg-gradient-to-r from-[#5C081A]/90 via-[#9C122D]/85 to-[#5C081A]/90 shadow-[0_0_24px_rgba(225,29,72,0.35)] hover:brightness-110'
+                      : 'cursor-default border-dashed border-rose-400/35 bg-rose-950/20 opacity-65'
                   }`}
                 >
                   <div>
-                    <div className="flex items-center gap-1.5 text-[0.62rem] font-bold text-amber-200">
-                      <Crown className="h-3.5 w-3.5" />
-                      <span>SSR+ 终极隐藏签</span>
+                    <div className="flex items-center gap-1.5 text-[0.62rem] font-bold text-[#FFE096]">
+                      <Crown className="h-3.5 w-3.5 text-[#FF6B88]" />
+                      <span>SSR+ · 绯红至尊隐藏签</span>
                     </div>
                     <p className="mt-1 text-xs font-semibold text-white">
                       {grandUnlocked ? `「${GRAND_HIDDEN_FORTUNE.title}」` : '集齐 10/10 全部运势自动解锁'}
                     </p>
                   </div>
                   {grandUnlocked ? (
-                    <span className="rounded-full bg-amber-200 px-3 py-1 text-[0.66rem] font-bold text-[#28143C]">
+                    <span className="rounded-full bg-[#FFE28C] px-3 py-1 text-[0.66rem] font-bold text-[#4A0514]">
                       查看
                     </span>
                   ) : (
-                    <Lock className="h-4 w-4 text-amber-200/50" />
+                    <Lock className="h-4 w-4 text-rose-300/55" />
                   )}
                 </button>
               </div>

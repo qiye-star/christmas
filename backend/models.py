@@ -50,7 +50,7 @@ class PostboxReplyModel(Base):
 
     id: Mapped[str] = mapped_column(String(80), primary_key=True)
     text: Mapped[str] = mapped_column(Text, nullable=False)
-    sender_name: Mapped[str] = mapped_column(String(64), default="小满", nullable=False)
+    sender_name: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     mood_label: Mapped[str] = mapped_column(String(64), default="✨ 悄悄话", nullable=False)
     email_sent: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)

@@ -52,6 +52,8 @@ def load_env_files() -> None:
 
 @dataclass(frozen=True)
 class MailSettings:
+    recipient_name: str
+    sender_name: str
     smtp_host: str
     smtp_port: int
     smtp_user: str
@@ -81,6 +83,9 @@ class MailSettings:
 def get_settings() -> MailSettings:
     load_env_files()
 
+    recipient_name = (os.environ.get("RECIPIENT_NAME") or "星境旅人").strip()[:32] or "星境旅人"
+    sender_name = (os.environ.get("SENDER_NAME") or "星境守灯人").strip()[:32] or "星境守灯人"
+
     smtp_host = (os.environ.get("SMTP_HOST") or "smtp.qq.com").strip()
     try:
         smtp_port = int((os.environ.get("SMTP_PORT") or "465").strip())
@@ -105,6 +110,8 @@ def get_settings() -> MailSettings:
     cors_origins = [origin.strip() for origin in raw_origins.split(",") if origin.strip()]
 
     return MailSettings(
+        recipient_name=recipient_name,
+        sender_name=sender_name,
         smtp_host=smtp_host,
         smtp_port=smtp_port,
         smtp_user=smtp_user,

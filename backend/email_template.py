@@ -9,6 +9,8 @@ import html
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional
 
+from .config import get_settings
+
 BEIJING_TZ = timezone(timedelta(hours=8))
 
 
@@ -33,16 +35,22 @@ def _escape_paragraphs(message: str) -> str:
 
 def render_postbox_reply_email(
     message: str,
-    sender_name: str = "小满",
+    sender_name: Optional[str] = None,
     mood_label: str = "✨ 悄悄话",
     sent_at: Optional[datetime] = None,
+    receiver_name: Optional[str] = None,
 ) -> Dict[str, str]:
-    clean_sender = (sender_name or "小满").strip()[:32] or "小满"
+    cfg = get_settings()
+    default_sender = cfg.recipient_name
+    default_receiver = cfg.sender_name
+    clean_sender = (sender_name or default_sender).strip()[:32] or default_sender
+    clean_receiver = (receiver_name or default_receiver).strip()[:32] or default_receiver
     clean_mood = (mood_label or "✨ 悄悄话").strip()[:32] or "✨ 悄悄话"
     clean_message = message.strip()
     time_text = format_beijing_time(sent_at)
 
     safe_sender = html.escape(clean_sender)
+    safe_receiver = html.escape(clean_receiver)
     safe_mood = html.escape(clean_mood)
     safe_time = html.escape(time_text)
     paragraphs_html = _escape_paragraphs(clean_message)
@@ -56,7 +64,7 @@ def render_postbox_reply_email(
             f"心情邮戳：{clean_mood}",
             f"投递时间：{time_text}（北京时间）",
             "",
-            "To：守信的老朋友",
+            f"To：{clean_receiver}",
             "",
             clean_message,
             "",
@@ -122,7 +130,7 @@ def render_postbox_reply_email(
                                   STARLIGHT STATIONERY
                                 </div>
                                 <div style="margin-top:5px;font-size:17px;font-weight:bold;color:#3b2718;">
-                                  To：守信的老朋友
+                                  To：{safe_receiver}
                                 </div>
                               </td>
                               <td align="right" valign="bottom">

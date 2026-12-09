@@ -6,6 +6,7 @@
  * - 在单元测试（jsdom）或离线预览环境下自动静默降级，零报错不阻塞 3D 体验。
  */
 
+import { giftConfig } from '../config/giftConfig';
 import type { WishLantern } from '../state/useIslandStore';
 import type { PostboxReply } from '../scenes/postboxTheaterStore';
 
@@ -24,8 +25,14 @@ export interface GachaProgressPayload {
   grandUnlocked: boolean;
 }
 
+export interface ProfileNamesPayload {
+  recipientName: string;
+  senderName: string;
+}
+
 export interface BootstrapStatePayload {
   ok: boolean;
+  profileNames?: ProfileNamesPayload;
   island: IslandProfilePayload;
   wishes: WishLantern[];
   postboxReplies: PostboxReply[];
@@ -93,7 +100,7 @@ export function syncUpsertPostboxReply(reply: PostboxReply): void {
     body: JSON.stringify({
       id: reply.id,
       text: reply.text,
-      senderName: reply.senderName ?? '小满',
+      senderName: reply.senderName ?? giftConfig.recipient.nickname,
       moodLabel: reply.moodLabel ?? '✨ 悄悄话',
       emailSent: Boolean(reply.emailSent),
       createdAt: reply.createdAt,

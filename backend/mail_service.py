@@ -76,12 +76,13 @@ def _send_via_smtp_sync(
 
 def send_postbox_reply_email_sync(
     message: str,
-    sender_name: str = "小满",
+    sender_name: Optional[str] = None,
     mood_label: str = "✨ 悄悄话",
     client_ip: str = "local",
     bypass_rate_limit: bool = False,
 ) -> Dict[str, object]:
     cfg = get_settings()
+    resolved_sender = (sender_name or cfg.recipient_name).strip()[:32] or cfg.recipient_name
 
     if not cfg.configured:
         return {
@@ -106,8 +107,9 @@ def send_postbox_reply_email_sync(
 
     rendered = render_postbox_reply_email(
         message=message,
-        sender_name=sender_name,
+        sender_name=resolved_sender,
         mood_label=mood_label,
+        receiver_name=cfg.sender_name,
     )
 
     try:

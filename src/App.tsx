@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { fetchBootstrapState } from './api/islandDbClient';
+import { applyRuntimeProfileNames } from './config/giftConfig';
 import CabinScene from './scenes/CabinScene';
 import ChristmasTreeScene from './scenes/ChristmasTreeScene';
 import GachaScene from './scenes/GachaScene';
@@ -30,6 +31,7 @@ export default function App() {
     let cancelled = false;
     void fetchBootstrapState().then((data) => {
       if (cancelled || !data) return;
+      applyRuntimeProfileNames(data.profileNames);
       useIslandStore.getState().hydrateFromDatabase(data.island, data.wishes);
       usePostboxTheaterStore.getState().hydrateFromDatabase(data.postboxReplies);
       useGachaTheaterStore.getState().hydrateFromDatabase(data.gacha);
