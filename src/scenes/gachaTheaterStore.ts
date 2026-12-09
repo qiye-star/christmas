@@ -120,18 +120,22 @@ interface GachaTheaterState {
   justUnlockedGrand: boolean;
   replayToken: number;
   knockToken: number;
+  leverBounceToken: number;
   dispenseToken: number;
   popToken: number;
   cameraShakeToken: number;
   cameraShakeStrength: number;
+  orbitYaw: number;
 
   resetForEnter: () => void;
   setStage: (stage: GachaStage) => void;
   setCrankProgress: (progress: number) => void;
   setShellPullProgress: (progress: number) => void;
+  setOrbitYaw: (yaw: number) => void;
   markSsrUpgraded: () => void;
   triggerReplay: () => void;
   triggerDomeKnock: () => void;
+  triggerLeverBounce: () => void;
   triggerCameraShake: (strength?: number) => void;
   commitSpinAndDispense: () => ExtendedFortune;
   triggerShellPop: () => void;
@@ -157,16 +161,19 @@ export const useGachaTheaterStore = create<GachaTheaterState>((set, get) => ({
   justUnlockedGrand: false,
   replayToken: 0,
   knockToken: 0,
+  leverBounceToken: 0,
   dispenseToken: 0,
   popToken: 0,
   cameraShakeToken: 0,
   cameraShakeStrength: 0.08,
+  orbitYaw: 0,
 
   resetForEnter: () =>
     set((s) => ({
       stage: 'intro',
       crankProgress: 0,
       shellPullProgress: 0,
+      orbitYaw: 0,
       activeFortune: null,
       isSsrFakeout: false,
       ssrUpgraded: false,
@@ -182,6 +189,9 @@ export const useGachaTheaterStore = create<GachaTheaterState>((set, get) => ({
   setShellPullProgress: (progress) =>
     set({ shellPullProgress: Math.max(0, Math.min(1, progress)) }),
 
+  setOrbitYaw: (yaw) =>
+    set({ orbitYaw: Math.max(-0.65, Math.min(0.65, yaw)) }),
+
   markSsrUpgraded: () => set({ ssrUpgraded: true }),
 
   triggerReplay: () =>
@@ -189,6 +199,7 @@ export const useGachaTheaterStore = create<GachaTheaterState>((set, get) => ({
       stage: 'intro',
       crankProgress: 0,
       shellPullProgress: 0,
+      orbitYaw: 0,
       activeFortune: null,
       isSsrFakeout: false,
       ssrUpgraded: false,
@@ -198,6 +209,11 @@ export const useGachaTheaterStore = create<GachaTheaterState>((set, get) => ({
   triggerDomeKnock: () =>
     set((s) => ({
       knockToken: s.knockToken + 1,
+    })),
+
+  triggerLeverBounce: () =>
+    set((s) => ({
+      leverBounceToken: s.leverBounceToken + 1,
     })),
 
   triggerCameraShake: (strength = 0.08) =>

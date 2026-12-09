@@ -81,32 +81,71 @@ export function playGachaCrankSfx(): void {
   }
 }
 
-/** 扭蛋机开场星愿金币投入投币口叮当声。 */
+/** 扭蛋机史诗星穹圣殿开场和弦与星风启动声。 */
 export function playGachaCoinDropSfx(): void {
   const ctx = getCtx();
   if (!ctx) return;
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.01;
-    playBellTone(ctx, now + 0.72, 1318.51, 0.075, 0.42, 'sine');
-    playBellTone(ctx, now + 0.84, 1760.0, 0.085, 0.65, 'sine');
-    playBellTone(ctx, now + 1.04, 1046.5, 0.065, 0.9, 'triangle');
-    playBellTone(ctx, now + 1.18, 1567.98, 0.07, 1.15, 'sine');
+    // 深空浑天星环低鸣 + 逐级星钟亮起
+    playBellTone(ctx, now + 0.04, 196.0, 0.095, 1.4, 'sine');
+    playBellTone(ctx, now + 0.35, 392.0, 0.065, 1.1, 'sine');
+    playBellTone(ctx, now + 0.62, 587.33, 0.072, 1.15, 'sine');
+    playBellTone(ctx, now + 0.9, 880.0, 0.082, 1.3, 'triangle');
+    playBellTone(ctx, now + 1.15, 1318.51, 0.078, 1.45, 'sine');
   } catch {
     // 静默降级
   }
 }
 
-/** 亲手拖动黄铜发条每过 45° 的解压齿轮咔哒单响。 */
+/** 亲手拉下拉杆时的逐格机械棘轮咔嗒声。 */
 export function playGachaRatchetTickSfx(progress: number): void {
   const ctx = getCtx();
   if (!ctx) return;
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.005;
-    const freq = 340 + Math.max(0, Math.min(1, progress)) * 360;
-    playBellTone(ctx, now, freq, 0.065, 0.06, 'triangle');
-    playBellTone(ctx, now + 0.025, freq * 1.5, 0.032, 0.08, 'sine');
+    const freq = 320 + Math.max(0, Math.min(1, progress)) * 420;
+    playBellTone(ctx, now, freq, 0.07, 0.055, 'triangle');
+    playBellTone(ctx, now + 0.022, freq * 1.55, 0.036, 0.075, 'sine');
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 拉杆拉到底锁定“咔嚓” + 落蛋洞漩涡吸入 + 透明玻璃管滚落脆响。 */
+export function playGachaLeverLockSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.008;
+    // 0.0s: 重金属拉杆锁底咔嚓
+    playBellTone(ctx, now, 185, 0.14, 0.11, 'triangle');
+    playBellTone(ctx, now + 0.035, 740, 0.075, 0.25, 'sine');
+    // 0.18s: 洞口光圈开启吸力上扬
+    playBellTone(ctx, now + 0.18, 440, 0.06, 0.32, 'sine');
+    playBellTone(ctx, now + 0.32, 659.25, 0.065, 0.36, 'sine');
+    // 0.56s–1.18s: 彩蛋坠入透明水晶管道连续轻敲弹落
+    playBellTone(ctx, now + 0.58, 987.77, 0.068, 0.16, 'triangle');
+    playBellTone(ctx, now + 0.8, 1174.66, 0.072, 0.18, 'triangle');
+    playBellTone(ctx, now + 1.04, 880.0, 0.085, 0.24, 'sine');
+    playBellTone(ctx, now + 1.18, 523.25, 0.11, 0.28, 'triangle');
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 拉杆半途松手时的清脆弹簧回弹音。 */
+export function playGachaLeverSnapBackSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.005;
+    playBellTone(ctx, now, 420, 0.07, 0.12, 'triangle');
+    playBellTone(ctx, now + 0.055, 620, 0.055, 0.16, 'sine');
   } catch {
     // 静默降级
   }
