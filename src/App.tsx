@@ -36,6 +36,23 @@ export default function App() {
       usePostboxTheaterStore.getState().hydrateFromDatabase(data.postboxReplies);
       useGachaTheaterStore.getState().hydrateFromDatabase(data.gacha);
     });
+
+    // 支持直达预览参数（如 ?v=lake3d / ?v=gacha3d / ?v=postbox3d / ?v=tree3d）
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const v = (params.get('v') ?? '').toLowerCase();
+      const map: Record<string, 'tree' | 'postbox' | 'gacha' | 'lake'> = {
+        tree3d: 'tree',
+        postbox3d: 'postbox',
+        gacha3d: 'gacha',
+        lake3d: 'lake',
+      };
+      if (map[v]) {
+        useIslandStore.getState().markIntroDone();
+        useIslandStore.getState().enterScene(map[v]);
+      }
+    }
+
     return () => {
       cancelled = true;
     };
@@ -74,7 +91,10 @@ export default function App() {
       </AnimatePresence>
 
       <AnimatePresence mode="wait">
-        {activeScene === 'tree' || activeScene === 'postbox' || activeScene === 'gacha' ? (
+        {activeScene === 'tree' ||
+        activeScene === 'postbox' ||
+        activeScene === 'gacha' ||
+        activeScene === 'lake' ? (
           <motion.div
             key={`fullscreen-webgl-theater-${activeScene}`}
             initial={{ opacity: 0 }}
@@ -87,8 +107,10 @@ export default function App() {
               <ChristmasTreeScene />
             ) : activeScene === 'postbox' ? (
               <PostboxScene />
-            ) : (
+            ) : activeScene === 'gacha' ? (
               <GachaScene />
+            ) : (
+              <LakeScene />
             )}
           </motion.div>
         ) : activeScene ? (
@@ -101,7 +123,6 @@ export default function App() {
             className="fixed inset-0 z-40"
           >
             {activeScene === 'cabin' ? <CabinScene /> : null}
-            {activeScene === 'lake' ? <LakeScene /> : null}
             {activeScene === 'pet' ? <PetScene /> : null}
             {activeScene === 'observatory' ? <ObservatoryScene /> : null}
           </motion.div>

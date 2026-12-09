@@ -377,16 +377,89 @@ export function playReplyDropSfx(): void {
   }
 }
 
-/** 冰湖水波 / 孔明灯升空清脆水星音。 */
+/** 冰湖水波轻触清脆空灵水星音。 */
 export function playLakeLanternSfx(): void {
   const ctx = getCtx();
   if (!ctx) return;
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.01;
-    playBellTone(ctx, now, 587.33, 0.075, 1.0, 'sine');
-    playBellTone(ctx, now + 0.1, 880, 0.085, 1.25, 'sine');
-    playBellTone(ctx, now + 0.22, 1318.51, 0.07, 1.5, 'sine');
+    const base = 587.33 * (0.94 + Math.random() * 0.14);
+    playBellTone(ctx, now, base, 0.068, 0.95, 'sine');
+    playBellTone(ctx, now + 0.09, base * 1.5, 0.072, 1.25, 'sine');
+    playBellTone(ctx, now + 0.2, base * 2.0, 0.055, 1.45, 'sine');
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 极光冰湖贴水低掠电影开场空灵冰晶和弦。 */
+export function playLakeIntroSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.02;
+    playBellTone(ctx, now + 0.05, 220.0, 0.085, 1.8, 'sine');
+    [440.0, 554.37, 659.25, 880.0, 1108.73].forEach((freq, i) => {
+      playBellTone(ctx, now + 0.25 + i * 0.22, freq, 0.058, 1.6, 'sine');
+    });
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 3D 孔明灯点火腾空仪式音效（柔焰燃起 + 暖光竖琴上行）。 */
+export function playLakeLanternIgniteSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    // 柔焰“呼”一声点亮热气流
+    const dur = 0.52;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i += 1) {
+      const u = i / len;
+      const env = Math.sin(u * Math.PI) * (1 - u * 0.45);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(380, now);
+    filter.frequency.exponentialRampToValueAtTime(1100, now + 0.25);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.11, now);
+    nGain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    noise.start(now);
+
+    // 升空温暖五声竖琴和弦
+    [392.0, 523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, i) => {
+      playBellTone(ctx, now + 0.14 + i * 0.13, freq, 0.075, 1.65, 'sine');
+    });
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 「千灯齐明」星湖浪潮宏大暖金星风和声。 */
+export function playLakeGrandWaveSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    playBellTone(ctx, now, 196.0, 0.11, 2.2, 'sine');
+    [392.0, 493.88, 587.33, 783.99, 987.77, 1174.66, 1567.98].forEach((freq, i) => {
+      playBellTone(ctx, now + 0.08 + i * 0.11, freq, 0.072, 2.0, 'sine');
+    });
   } catch {
     // 静默降级
   }

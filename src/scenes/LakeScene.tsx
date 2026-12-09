@@ -1,498 +1,480 @@
 /**
- * ❄️ 星光冰湖全屏剧场（T-08）。
+ * ❄️ 3D 极光冰湖 · 千灯星海剧场交互层 v2（叠加于 `LakeStage3D` 共享 WebGL 画布上方）。
  *
- * - 60fps 全屏极光冰湖镜面倒影 Canvas：每盏孔明灯（内置 3 盏种子灯 + 用户亲手放飞并持久化在 localStorage 的愿望灯）
- *   同时在深蓝极光夜空缓缓飘升，并在下方冰湖镜面投出微光水波倒影；
- * - 轻点天空任意一盏孔明灯可展开查看心愿卡片；轻点湖面可泛起柔和冰蓝星光涟漪；
- * - 底部悬浮许愿栏：自选灯笼色泽、写下 2027 愿望与署名，点击「放飞」立刻升空并永久保存。
+ * - 极简零干扰视野：彻底移除冗余说明横幅，100% 透出 3D 频谱极光冰湖、浮冰与千灯倒影；
+ * - 3D 湖面直接可点击/划水生澜、空中 3D 主心愿灯直接可点击查看、天空区左右轻滑自由环视雪峰极光；
+ * - 顶部集约控件：`← 返回果冻星岛`、右上 `心愿簿` + `千灯齐明` 一键高潮星风浪潮 + `↻` 重播低掠开场；
+ * - 底部极简悬浮放灯按钮：写下 2027 愿望并选色，点亮后演绎 3D 近景点火火星 → 贴水拖出金光倒影升空汇入星海，永久落库 SQLite。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Send, Sparkles, X } from 'lucide-react';
-import { playLakeLanternSfx } from '../audio/theaterSfx';
+import {
+  BookOpen,
+  Flame,
+  RotateCcw,
+  Send,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import {
+  playLakeGrandWaveSfx,
+  playLakeIntroSfx,
+  playLakeLanternIgniteSfx,
+  playLakeLanternSfx,
+} from '../audio/theaterSfx';
 import { giftConfig } from '../config/giftConfig';
 import { useIslandStore } from '../state/useIslandStore';
-import TheaterShell from './TheaterShell';
-
-interface DisplayLantern {
-  id: string;
-  author: string;
-  text: string;
-  color: string;
-  seed: number;
-  isNew?: boolean;
-}
-
-interface LakeRipple {
-  x: number;
-  y: number;
-  age: number;
-  maxR: number;
-}
+import { useProfileNamesStore } from '../state/useProfileNamesStore';
+import { useLakeTheaterStore } from './lakeTheaterStore';
+import type { LakeWishItem } from './lakeTheaterStore';
 
 const LANTERN_COLORS = [
   { hex: '#FFD875', label: '暖金' },
   { hex: '#FF8EC7', label: '樱粉' },
   { hex: '#7CE7CF', label: '冰青' },
+  { hex: '#FF5C7A', label: '绯红' },
   { hex: '#C29DFF', label: '丁香' },
 ] as const;
 
 export default function LakeScene() {
-  const wishes = useIslandStore((state) => state.wishes);
-  const addWish = useIslandStore((state) => state.addWish);
+  const exitScene = useIslandStore((s) => s.exitScene);
+  const setSceneTransitioning = useIslandStore((s) => s.setSceneTransitioning);
+  const wishes = useIslandStore((s) => s.wishes);
+  const addWish = useIslandStore((s) => s.addWish);
+  const recipientName = useProfileNamesStore((s) => s.recipientName);
 
-  const [wishText, setWishText] = useState('');
-  const [author, setAuthor] = useState(giftConfig.recipient.nickname);
-  const [color, setColor] = useState<string>(LANTERN_COLORS[0].hex);
-  const [selectedLantern, setSelectedLantern] = useState<DisplayLantern | null>(null);
+  const selectedWish = useLakeTheaterStore((s) => s.selectedWish);
+  const launchingLantern = useLakeTheaterStore((s) => s.launchingLantern);
+  const grandWaveActiveUntil = useLakeTheaterStore((s) => s.grandWaveActiveUntil);
+  const resetForEnter = useLakeTheaterStore((s) => s.resetForEnter);
+  const triggerReplay = useLakeTheaterStore((s) => s.triggerReplay);
+  const selectWish = useLakeTheaterStore((s) => s.selectWish);
+  const startLanternLaunch = useLakeTheaterStore((s) => s.startLanternLaunch);
+  const triggerGrandWave = useLakeTheaterStore((s) => s.triggerGrandWave);
+  const setCameraYaw = useLakeTheaterStore((s) => s.setCameraYaw);
+
   const [composerOpen, setComposerOpen] = useState(false);
+  const [wishBookOpen, setWishBookOpen] = useState(false);
+  const [wishText, setWishText] = useState('');
+  const [author, setAuthor] = useState(recipientName);
+  const [color, setColor] = useState<string>(LANTERN_COLORS[0].hex);
+  const [waveLit, setWaveLit] = useState(false);
 
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const ripplesRef = useRef<LakeRipple[]>([]);
-  const hitZonesRef = useRef<Array<{ x: number; y: number; r: number; item: DisplayLantern }>>([]);
-  const launchBoostRef = useRef<Record<string, number>>({});
+  const authorEditedRef = useRef(false);
+  const exitingRef = useRef(false);
 
-  const allLanterns = useMemo<DisplayLantern[]>(() => {
-    const seeds: DisplayLantern[] = giftConfig.seedWishes.map((w, idx) => ({
-      ...w,
+  useEffect(() => {
+    if (!authorEditedRef.current) {
+      setAuthor(recipientName);
+    }
+  }, [recipientName]);
+
+  useEffect(() => {
+    resetForEnter();
+    playLakeIntroSfx();
+  }, [resetForEnter]);
+
+  // 维护「千灯齐明」按钮高亮状态
+  useEffect(() => {
+    const remaining = grandWaveActiveUntil - performance.now();
+    if (remaining <= 0) {
+      setWaveLit(false);
+      return;
+    }
+    setWaveLit(true);
+    const id = window.setTimeout(() => setWaveLit(false), remaining);
+    return () => window.clearTimeout(id);
+  }, [grandWaveActiveUntil]);
+
+  // 天空区非阻塞左右轻滑环视（仅在直接拖动画布上半部时生效，绝不遮挡湖面划水与点击孔明灯）
+  useEffect(() => {
+    let tracking = false;
+    let startX = 0;
+    let baseYaw = 0;
+
+    const onDown = (e: PointerEvent) => {
+      if (composerOpen || wishBookOpen) return;
+      if (!(e.target instanceof HTMLCanvasElement)) return;
+      if (e.clientY > window.innerHeight * 0.56) return;
+      tracking = true;
+      startX = e.clientX;
+      baseYaw = useLakeTheaterStore.getState().cameraYaw;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!tracking) return;
+      const dx = e.clientX - startX;
+      if (Math.abs(dx) < 10) return;
+      setCameraYaw(baseYaw - (dx / window.innerWidth) * 1.1);
+    };
+    const onUp = () => {
+      tracking = false;
+    };
+
+    window.addEventListener('pointerdown', onDown, { passive: true });
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerup', onUp, { passive: true });
+    window.addEventListener('pointercancel', onUp, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [composerOpen, wishBookOpen, setCameraYaw]);
+
+  const handleExit = useCallback(() => {
+    if (exitingRef.current) return;
+    exitingRef.current = true;
+    setSceneTransitioning(true);
+    window.setTimeout(() => {
+      exitScene();
+      exitingRef.current = false;
+    }, 220);
+  }, [exitScene, setSceneTransitioning]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (composerOpen) setComposerOpen(false);
+        else if (wishBookOpen) setWishBookOpen(false);
+        else if (selectedWish) selectWish(null);
+        else handleExit();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [composerOpen, wishBookOpen, selectedWish, selectWish, handleExit]);
+
+  const allWishes = useMemo<LakeWishItem[]>(() => {
+    const seeds: LakeWishItem[] = giftConfig.seedWishes.map((w, idx) => ({
+      id: w.id,
+      author: w.author,
+      text: w.text,
+      color: w.color,
       seed: 101 + idx * 37,
+      isSeed: true,
     }));
-    const userItems: DisplayLantern[] = wishes.map((w) => ({
+    const userItems: LakeWishItem[] = wishes.map((w) => ({
       id: w.id,
       author: w.author,
       text: w.text,
       color: w.color,
       seed: w.seed,
     }));
-    return [...seeds, ...userItems];
+    return [...userItems.reverse(), ...seeds];
   }, [wishes]);
 
-  const lanternsRef = useRef(allLanterns);
-  lanternsRef.current = allLanterns;
-
-  // 60fps 极光星空 + 孔明灯 + 冰湖镜面倒影渲染
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let w = window.innerWidth;
-    let h = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    const resize = () => {
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      w = window.innerWidth;
-      h = window.innerHeight;
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
-    window.addEventListener('resize', resize);
-
-    const stars = Array.from({ length: 110 }, (_, idx) => ({
-      x: ((idx * 173.3) % 100) / 100,
-      y: ((idx * 61.7) % 58) / 100,
-      r: 0.6 + (idx % 4) * 0.45,
-      phase: idx * 0.7,
-    }));
-
-    let rafId = 0;
-    let last = performance.now();
-
-    const drawLantern = (
-      x: number,
-      y: number,
-      scale: number,
-      hex: string,
-      alpha: number,
-      reflected = false,
-    ) => {
-      ctx.save();
-      ctx.translate(x, y);
-      if (reflected) {
-        ctx.scale(scale * 1.15, -scale * 0.55);
-      } else {
-        ctx.scale(scale, scale);
-      }
-      ctx.globalAlpha = alpha;
-
-      // 柔光外晕
-      const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 34);
-      glow.addColorStop(0, `${hex}CC`);
-      glow.addColorStop(0.45, `${hex}44`);
-      glow.addColorStop(1, `${hex}00`);
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 0, 34, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 灯笼剪影梯形
-      ctx.fillStyle = hex;
-      ctx.beginPath();
-      ctx.moveTo(-10, -13);
-      ctx.quadraticCurveTo(0, -17, 10, -13);
-      ctx.lineTo(7, 11);
-      ctx.quadraticCurveTo(0, 14, -7, 11);
-      ctx.closePath();
-      ctx.fill();
-
-      // 暖白内烛芯
-      ctx.fillStyle = '#FFF9E2';
-      ctx.beginPath();
-      ctx.arc(0, 3, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.restore();
-    };
-
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) * 0.001);
-      last = now;
-      const t = now * 0.001;
-      const horizonY = h * 0.64;
-
-      // 1. 深夜天空 + 极光丝带
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-      skyGrad.addColorStop(0, '#040817');
-      skyGrad.addColorStop(0.55, '#0B1835');
-      skyGrad.addColorStop(1, '#122749');
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, w, horizonY);
-
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      for (let band = 0; band < 2; band += 1) {
-        const g = ctx.createLinearGradient(0, horizonY * 0.12, w, horizonY * 0.68);
-        if (band === 0) {
-          g.addColorStop(0, 'rgba(79,255,176,0)');
-          g.addColorStop(0.42, 'rgba(79,255,176,0.14)');
-          g.addColorStop(0.75, 'rgba(179,136,255,0.11)');
-          g.addColorStop(1, 'rgba(179,136,255,0)');
-        } else {
-          g.addColorStop(0, 'rgba(124,231,207,0)');
-          g.addColorStop(0.5, 'rgba(255,142,199,0.09)');
-          g.addColorStop(1, 'rgba(124,231,207,0)');
-        }
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.moveTo(0, horizonY * (0.28 + band * 0.1));
-        for (let x = 0; x <= w; x += 28) {
-          const y =
-            horizonY * (0.28 + band * 0.1) +
-            Math.sin(x * 0.008 + t * (0.45 + band * 0.18) + band * 2) * 26;
-          ctx.lineTo(x, y);
-        }
-        ctx.lineTo(w, horizonY * (0.62 + band * 0.08));
-        ctx.lineTo(0, horizonY * (0.62 + band * 0.08));
-        ctx.closePath();
-        ctx.fill();
-      }
-      ctx.restore();
-
-      // 2. 繁星
-      for (const s of stars) {
-        const tw = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 2.1 + s.phase));
-        ctx.fillStyle = `rgba(232,244,255,${tw})`;
-        ctx.beginPath();
-        ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // 3. 远岸暗雪山剪影
-      ctx.fillStyle = '#08132A';
-      ctx.beginPath();
-      ctx.moveTo(0, horizonY);
-      for (let x = 0; x <= w; x += 24) {
-        const ridge =
-          Math.sin(x * 0.011) * 18 + Math.sin(x * 0.027 + 1.2) * 10 + Math.cos(x * 0.005) * 12;
-        ctx.lineTo(x, horizonY - 12 - Math.abs(ridge));
-      }
-      ctx.lineTo(w, horizonY);
-      ctx.closePath();
-      ctx.fill();
-
-      // 4. 冰湖镜面水体
-      const lakeGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-      lakeGrad.addColorStop(0, '#0C203E');
-      lakeGrad.addColorStop(0.5, '#07142B');
-      lakeGrad.addColorStop(1, '#040915');
-      ctx.fillStyle = lakeGrad;
-      ctx.fillRect(0, horizonY, w, h - horizonY);
-
-      // 湖岸星光水平线
-      ctx.strokeStyle = 'rgba(158, 255, 235, 0.25)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, horizonY);
-      ctx.lineTo(w, horizonY);
-      ctx.stroke();
-
-      // 5. 所有孔明灯（含湖面实时摇曳倒影）
-      const items = lanternsRef.current;
-      const hits: Array<{ x: number; y: number; r: number; item: DisplayLantern }> = [];
-
-      items.forEach((item, idx) => {
-        const hash = (item.seed * 9301 + 49297) % 233280;
-        const normX = 0.14 + ((hash % 720) / 1000);
-        const speed = 0.018 + ((item.seed % 7) * 0.0025);
-        const phase = ((item.seed % 100) / 100);
-
-        let climb = (phase + t * speed) % 1;
-        // 刚放飞的灯笼从湖岸底部平滑升起
-        if (launchBoostRef.current[item.id] !== undefined) {
-          launchBoostRef.current[item.id] = Math.min(1, launchBoostRef.current[item.id] + dt * 0.14);
-          climb = launchBoostRef.current[item.id] * 0.85;
-        }
-
-        const x = w * normX + Math.sin(t * 0.65 + idx * 1.7) * 20;
-        const y = horizonY - 18 - climb * (horizonY - 96);
-        const scale = 0.72 + (1 - climb) * 0.42;
-        const alpha = Math.min(1, climb * 5) * (1 - Math.max(0, (climb - 0.86) / 0.14));
-
-        // 湖面倒影
-        const reflectY = horizonY + (horizonY - y) * 0.52;
-        if (reflectY < h - 20) {
-          drawLantern(
-            x + Math.sin(t * 2.6 + idx) * 3.5,
-            reflectY,
-            scale,
-            item.color,
-            alpha * 0.28,
-            true,
-          );
-        }
-
-        // 天空真灯
-        drawLantern(x, y, scale, item.color, Math.max(0.15, alpha), false);
-        hits.push({ x, y, r: 28 * scale, item });
-      });
-      hitZonesRef.current = hits;
-
-      // 6. 点击湖面星光涟漪
-      const ripples = ripplesRef.current;
-      for (let i = ripples.length - 1; i >= 0; i -= 1) {
-        const rp = ripples[i];
-        rp.age += dt;
-        if (rp.age > 1.4) {
-          ripples.splice(i, 1);
-          continue;
-        }
-        const p = rp.age / 1.4;
-        ctx.save();
-        ctx.strokeStyle = `rgba(158, 255, 235, ${(1 - p) * 0.55})`;
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.ellipse(rp.x, rp.y, rp.maxR * p, rp.maxR * p * 0.28, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
-    };
-  }, []);
-
-  const handleCanvasClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
-
-    // 优先检测是否点中某盏孔明灯
-    for (const hit of hitZonesRef.current) {
-      if (Math.hypot(hit.x - x, hit.y - y) <= hit.r) {
-        setSelectedLantern(hit.item);
-        playLakeLanternSfx();
-        return;
-      }
-    }
-
-    // 点中湖面泛起星光涟漪
-    if (y >= rect.height * 0.62) {
-      ripplesRef.current.push({ x, y, age: 0, maxR: 72 });
-      playLakeLanternSfx();
-    }
-  };
-
-  const handleSubmitWish = (event: React.FormEvent) => {
-    event.preventDefault();
+  const handleSubmitWish = (e: React.FormEvent) => {
+    e.preventDefault();
     const cleaned = wishText.trim();
     if (!cleaned) return;
-    const created = addWish({ author, text: cleaned, color });
-    launchBoostRef.current[created.id] = 0.02;
-    playLakeLanternSfx();
-    setWishText('');
-    setComposerOpen(false);
-    setSelectedLantern({
+    const finalAuthor = author.trim() || recipientName;
+    const created = addWish({ author: finalAuthor, text: cleaned, color });
+    playLakeLanternIgniteSfx();
+    startLanternLaunch({
       id: created.id,
+      color: created.color,
       author: created.author,
       text: created.text,
-      color: created.color,
-      seed: created.seed,
-      isNew: true,
     });
+    setWishText('');
+    setComposerOpen(false);
+  };
+
+  const handleGrandWave = () => {
+    playLakeGrandWaveSfx();
+    triggerGrandWave();
   };
 
   return (
-    <TheaterShell
-      ariaLabel="星光冰湖全屏剧场"
-      badge={`❄️ 湖空心愿灯 ${allLanterns.length} 盏`}
-      backgroundClassName="bg-[#040817]"
-      backgroundLayer={
-        <canvas
-          ref={canvasRef}
-          onClick={handleCanvasClick}
-          className="fixed inset-0 h-full w-full cursor-pointer"
-        />
-      }
+    <section
+      aria-label="极光冰湖千灯星海 3D 剧场"
+      className="pointer-events-none fixed inset-0 z-40 flex flex-col justify-between overflow-hidden text-slate-100"
     >
-      <div className="pointer-events-none flex flex-1 flex-col justify-between px-4 pb-[max(1.2rem,env(safe-area-inset-bottom))] pt-2">
-        <div className="mx-auto text-center">
-          <p className="rounded-full border border-white/10 bg-black/28 px-3.5 py-1 text-[0.68rem] tracking-wider text-sky-100/85 backdrop-blur-md">
-            轻点空中孔明灯看心愿 · 轻点冰湖泛起涟漪
-          </p>
+      {/* 顶部极简透明悬浮栏（右侧预留全局声音开关安全距） */}
+      <header className="pointer-events-none relative z-40 flex items-center justify-between gap-2 pb-2 pl-4 pr-[4.25rem] pt-[max(0.95rem,env(safe-area-inset-top))]">
+        <button
+          type="button"
+          onClick={handleExit}
+          className="pointer-events-auto inline-flex min-h-10 items-center gap-1.5 rounded-full border border-white/15 bg-black/38 px-3.5 py-2 text-xs font-medium tracking-wide text-slate-100 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-xl transition hover:border-white/30 hover:bg-black/55 active:scale-95"
+        >
+          <span aria-hidden="true">←</span>
+          <span>返回果冻星岛</span>
+        </button>
+
+        <div className="pointer-events-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="lake-grand-wave-btn"
+            onClick={handleGrandWave}
+            title="千灯齐明"
+            className={`inline-flex h-10 items-center gap-1 rounded-full border px-3 text-xs font-medium backdrop-blur-xl transition active:scale-95 ${
+              waveLit
+                ? 'border-amber-200/80 bg-amber-300/28 text-amber-100 shadow-[0_0_24px_rgba(255,212,110,0.45)]'
+                : 'border-white/15 bg-black/38 text-amber-100 hover:bg-black/55'
+            }`}
+          >
+            <Flame className="h-3.5 w-3.5 text-amber-300" />
+            <span className="hidden sm:inline">千灯齐明</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="lake-wishbook-btn"
+            onClick={() => {
+              setComposerOpen(false);
+              setWishBookOpen((prev) => !prev);
+            }}
+            className={`inline-flex h-10 items-center gap-1.5 rounded-full border px-3 text-xs font-medium backdrop-blur-xl transition active:scale-95 ${
+              wishBookOpen
+                ? 'border-sky-200/65 bg-sky-300/22 text-sky-100'
+                : 'border-white/15 bg-black/38 text-slate-100 hover:bg-black/55'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5 text-sky-200" />
+            <span>{allWishes.length}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setComposerOpen(false);
+              setWishBookOpen(false);
+              triggerReplay();
+              playLakeIntroSfx();
+            }}
+            aria-label="重播冰湖开场"
+            title="重播开场"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/38 text-slate-100 backdrop-blur-xl transition hover:bg-black/55 active:scale-95"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
         </div>
+      </header>
 
-        {/* 选中的孔明灯愿望气泡 */}
-        <div className="mx-auto w-full max-w-md space-y-2.5">
-          <AnimatePresence>
-            {selectedLantern ? (
-              <motion.div
-                key={selectedLantern.id}
-                initial={{ opacity: 0, y: 14, scale: 0.94 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 10, scale: 0.95 }}
-                className="pointer-events-auto rounded-2xl border bg-[#071226]/86 p-3.5 shadow-[0_18px_46px_rgba(0,0,0,0.55)] backdrop-blur-2xl"
-                style={{ borderColor: `${selectedLantern.color}66` }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="h-2.5 w-2.5 rounded-full"
-                      style={{
-                        backgroundColor: selectedLantern.color,
-                        boxShadow: `0 0 10px ${selectedLantern.color}`,
-                      }}
-                    />
-                    <span className="text-xs font-medium text-white">
-                      {selectedLantern.author} 的孔明灯
-                    </span>
-                    {selectedLantern.isNew ? (
-                      <span className="rounded-full bg-amber-300/20 px-2 py-0.5 text-[0.6rem] text-amber-200">
-                        刚刚升空
-                      </span>
-                    ) : null}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedLantern(null)}
-                    aria-label="关闭心愿卡"
-                    className="rounded-full p-1 text-slate-400 hover:bg-white/10 hover:text-white"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+      {/* 底部聚焦区：选中灯笺卡 / 放灯灯笺 / 极简放灯按钮 */}
+      <div className="pointer-events-none relative z-40 mx-auto flex w-full max-w-md flex-col items-center gap-2.5 px-4 pb-[max(1.2rem,env(safe-area-inset-bottom))]">
+        {/* 放飞升空中的轻量诗意状态徽标 */}
+        <AnimatePresence>
+          {launchingLantern ? (
+            <motion.div
+              key={`launching-${launchingLantern.id}`}
+              initial={{ opacity: 0, y: 12, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -8 }}
+              className="rounded-full border border-amber-200/45 bg-black/55 px-4 py-1.5 text-xs tracking-wider text-amber-100 shadow-[0_0_26px_rgba(255,212,110,0.28)] backdrop-blur-xl"
+            >
+              🏮 「{launchingLantern.text.slice(0, 18)}
+              {launchingLantern.text.length > 18 ? '…' : ''}」正随星风升空…
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        {/* 点击空中 3D 主心愿灯后展开的精致灯笺卡 */}
+        <AnimatePresence>
+          {selectedWish && !composerOpen ? (
+            <motion.div
+              key={selectedWish.id}
+              data-testid="lake-wish-card"
+              initial={{ opacity: 0, y: 16, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 10, scale: 0.95 }}
+              className="pointer-events-auto w-full rounded-2xl border bg-[#061229]/86 p-4 shadow-[0_20px_54px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+              style={{ borderColor: `${selectedWish.color}70` }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 rounded-full"
+                    style={{
+                      backgroundColor: selectedWish.color,
+                      boxShadow: `0 0 12px ${selectedWish.color}`,
+                    }}
+                  />
+                  <span className="text-xs font-semibold tracking-wide text-white">
+                    {selectedWish.author} 的 2027 孔明灯
+                  </span>
                 </div>
-                <p className="mt-2 text-sm leading-6 text-slate-100">“{selectedLantern.text}”</p>
-              </motion.div>
-            ) : null}
-          </AnimatePresence>
-
-          {/* 放飞新孔明灯输入面板或快捷唤起胶囊 */}
-          <AnimatePresence mode="wait">
-            {composerOpen ? (
-              <motion.form
-                key="wish-form"
-                onSubmit={handleSubmitWish}
-                initial={{ opacity: 0, y: 18 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 18 }}
-                className="pointer-events-auto rounded-[1.5rem] border border-sky-200/25 bg-[#071124]/90 p-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.6)] backdrop-blur-2xl"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-amber-100">写下你的 2027 孔明灯</span>
-                  <button
-                    type="button"
-                    onClick={() => setComposerOpen(false)}
-                    className="rounded-full p-1 text-slate-400 hover:text-white"
-                    aria-label="收起许愿框"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <textarea
-                  rows={2}
-                  maxLength={70}
-                  value={wishText}
-                  onChange={(e) => setWishText(e.target.value)}
-                  placeholder="例如：2027 顿顿有好吃的，烦恼全退散…"
-                  className="mt-2 w-full resize-none rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs leading-5 text-white placeholder:text-slate-400 focus:border-amber-200/50 focus:outline-none"
-                />
-
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      maxLength={12}
-                      value={author}
-                      onChange={(e) => setAuthor(e.target.value)}
-                      placeholder="署名"
-                      className="w-20 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[0.68rem] text-white placeholder:text-slate-400 focus:border-amber-200/50 focus:outline-none"
-                    />
-                    {LANTERN_COLORS.map((c) => (
-                      <button
-                        key={c.hex}
-                        type="button"
-                        onClick={() => setColor(c.hex)}
-                        title={c.label}
-                        aria-label={`选择${c.label}灯笼`}
-                        className={`h-5 w-5 rounded-full border transition ${
-                          color === c.hex ? 'scale-115 border-white' : 'border-white/25 opacity-70'
-                        }`}
-                        style={{ backgroundColor: c.hex }}
-                      />
-                    ))}
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={!wishText.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-300 to-pink-300 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:brightness-110 active:scale-95 disabled:opacity-45"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    点亮放飞
-                  </button>
-                </div>
-              </motion.form>
-            ) : (
-              <motion.div
-                key="wish-open-cta"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 12 }}
-                className="pointer-events-auto flex justify-center"
-              >
                 <button
                   type="button"
-                  onClick={() => setComposerOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-full border border-amber-200/45 bg-black/52 px-5 py-2.5 text-xs font-semibold tracking-wide text-amber-100 shadow-[0_12px_32px_rgba(0,0,0,0.5),0_0_24px_rgba(255,216,117,0.22)] backdrop-blur-xl transition hover:border-amber-200/75 hover:bg-black/68 active:scale-95"
+                  onClick={() => selectWish(null)}
+                  aria-label="关闭心愿卡"
+                  className="rounded-full p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
                 >
-                  <Sparkles className="h-4 w-4 text-amber-300" />
-                  <span>🏮 写一盏孔明灯放飞冰湖</span>
+                  <X className="h-3.5 w-3.5" />
                 </button>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
+              </div>
+              <p className="mt-2.5 font-serif text-[0.9rem] leading-7 tracking-wide text-slate-100">
+                “{selectedWish.text}”
+              </p>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+
+        {/* 写下愿望灯笺面板 或 底部极简放灯按钮 */}
+        <AnimatePresence mode="wait">
+          {composerOpen ? (
+            <motion.form
+              key="lake-wish-composer"
+              data-testid="lake-wish-form"
+              onSubmit={handleSubmitWish}
+              initial={{ opacity: 0, y: 20, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.96 }}
+              className="pointer-events-auto w-full rounded-[1.5rem] border border-amber-200/35 bg-[linear-gradient(160deg,rgba(8,18,44,0.92)_0%,rgba(12,24,56,0.94)_100%)] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.7)] backdrop-blur-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold tracking-wider text-amber-100">
+                  🏮 写一盏 2027 冰湖心愿灯
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setComposerOpen(false)}
+                  aria-label="收起许愿面板"
+                  className="rounded-full p-1 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <textarea
+                rows={2}
+                maxLength={70}
+                value={wishText}
+                onChange={(e) => setWishText(e.target.value)}
+                placeholder="写下想送给 2027 的愿望，点亮后从眼前冰湖腾空…"
+                className="mt-2.5 w-full resize-none rounded-xl border border-white/12 bg-white/[0.06] px-3 py-2 text-xs leading-6 text-white placeholder:text-slate-400 focus:border-amber-200/55 focus:outline-none"
+              />
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    maxLength={14}
+                    value={author}
+                    onChange={(e) => {
+                      authorEditedRef.current = true;
+                      setAuthor(e.target.value);
+                    }}
+                    placeholder="署名"
+                    className="w-20 rounded-full border border-white/12 bg-white/[0.06] px-2.5 py-1 text-[0.68rem] text-white placeholder:text-slate-400 focus:border-amber-200/55 focus:outline-none"
+                  />
+                  {LANTERN_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      onClick={() => setColor(c.hex)}
+                      title={c.label}
+                      aria-label={`选择${c.label}孔明灯`}
+                      className={`h-5 w-5 rounded-full border transition ${
+                        color === c.hex ? 'scale-115 border-white shadow-[0_0_10px_rgba(255,255,255,0.6)]' : 'border-white/25 opacity-70'
+                      }`}
+                      style={{ backgroundColor: c.hex }}
+                    />
+                  ))}
+                </div>
+
+                <button
+                  type="submit"
+                  data-testid="lake-launch-submit"
+                  disabled={!wishText.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#FFE396] via-[#FFB96E] to-[#FF8EC7] px-4 py-1.5 text-xs font-bold text-[#24111E] shadow-[0_8px_22px_rgba(255,196,112,0.38)] transition hover:brightness-110 active:scale-95 disabled:opacity-45"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>点亮放飞</span>
+                </button>
+              </div>
+            </motion.form>
+          ) : !launchingLantern ? (
+            <motion.button
+              key="lake-open-composer-btn"
+              data-testid="lake-open-composer"
+              type="button"
+              onClick={() => {
+                selectWish(null);
+                setWishBookOpen(false);
+                setComposerOpen(true);
+              }}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 10 }}
+              className="pointer-events-auto inline-flex items-center gap-2 rounded-full border border-amber-200/50 bg-[#07152E]/68 px-5 py-2.5 text-xs font-semibold tracking-wider text-amber-100 shadow-[0_14px_36px_rgba(0,0,0,0.55),0_0_28px_rgba(255,214,118,0.22)] backdrop-blur-xl transition hover:border-amber-200/80 hover:bg-[#0B1E42]/82 active:scale-95"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+              <span>点亮一盏 2027 心愿灯</span>
+            </motion.button>
+          ) : null}
+        </AnimatePresence>
       </div>
-    </TheaterShell>
+
+      {/* 冰湖心愿簿抽屉（SQLite 永久留存） */}
+      <AnimatePresence>
+        {wishBookOpen ? (
+          <motion.div
+            key="lake-wishbook-drawer"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setWishBookOpen(false)}
+            className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 22, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 16, scale: 0.95 }}
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[78dvh] w-full max-w-md flex-col overflow-hidden rounded-[1.6rem] border border-sky-200/30 bg-[#081530]/95 p-5 shadow-[0_28px_72px_rgba(0,0,0,0.75)]"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
+                <div>
+                  <p className="text-[0.6rem] uppercase tracking-[0.26em] text-sky-200/75">
+                    Aurora Lake Lantern Archive · SQLite Synced
+                  </p>
+                  <h2 className="mt-0.5 text-base font-bold text-white">
+                    冰湖心愿灯簿 ({allWishes.length} 盏)
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWishBookOpen(false)}
+                  aria-label="关闭心愿簿"
+                  className="rounded-full p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-3 flex-1 space-y-2 overflow-y-auto pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {allWishes.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      setWishBookOpen(false);
+                      playLakeLanternSfx();
+                      selectWish(w);
+                    }}
+                    className="flex w-full flex-col items-start rounded-2xl border border-white/10 bg-white/[0.05] p-3 text-left transition hover:border-amber-200/40 hover:bg-white/[0.09] active:scale-[0.99]"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{
+                          backgroundColor: w.color,
+                          boxShadow: `0 0 10px ${w.color}`,
+                        }}
+                      />
+                      <span className="text-xs font-semibold text-amber-100">{w.author}</span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-6 text-slate-100/92">“{w.text}”</p>
+                  </button>
+                ))}
+              </div>
+            </motion.div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+    </section>
   );
 }
