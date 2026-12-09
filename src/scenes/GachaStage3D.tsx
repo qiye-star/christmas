@@ -806,19 +806,19 @@ function DomeCapsulesVortex3D({
       applyRandomShock(3.2);
     }
 
-    if (knockToken !== lastKnockRef.current) {
-      lastKnockRef.current = knockToken;
+    if (store.knockToken !== lastKnockRef.current) {
+      lastKnockRef.current = store.knockToken;
       applyRandomShock(3.8);
     }
 
-    if (leverBounceToken !== lastBounceRef.current) {
-      lastBounceRef.current = leverBounceToken;
+    if (store.leverBounceToken !== lastBounceRef.current) {
+      lastBounceRef.current = store.leverBounceToken;
       applyRandomShock(2.3);
     }
 
-    // 触发抽奖：将 #0 号彩蛋设为「被吸入底部洞口的幸运彩蛋」，同步其初始配色！
-    if (dispenseToken !== lastDispenseRef.current) {
-      lastDispenseRef.current = dispenseToken;
+    // 触发抽奖：直接从 store 同步读取 dispenseToken，彻底杜绝 React prop 延迟导致的二抽跳帧！
+    if (store.dispenseToken !== lastDispenseRef.current) {
+      lastDispenseRef.current = store.dispenseToken;
       dispenseAgeRef.current = 0;
       const lucky = sims[0];
       suckedStartPosRef.current.copy(lucky.pos);
@@ -834,7 +834,7 @@ function DomeCapsulesVortex3D({
 
     if (dispenseAgeRef.current >= 0) {
       dispenseAgeRef.current += dt;
-      if (store.stage === 'idle' || store.stage === 'intro') {
+      if (store.stage === 'idle' || store.stage === 'intro' || store.stage === 'cranking') {
         dispenseAgeRef.current = -1;
       }
     }
@@ -1286,22 +1286,24 @@ function CelestialGachaMachine3D({
           : 0.0;
     crystalUniforms.uEnergy.value = THREE.MathUtils.damp(crystalUniforms.uEnergy.value, targetEnergy, 6, dt);
 
-    if (knockToken !== lastKnockRef.current) {
-      lastKnockRef.current = knockToken;
+    if (store.knockToken !== lastKnockRef.current) {
+      lastKnockRef.current = store.knockToken;
       knockShakeRef.current = 0.34;
     }
-    if (leverBounceToken !== lastBounceRef.current) {
-      lastBounceRef.current = leverBounceToken;
+    if (store.leverBounceToken !== lastBounceRef.current) {
+      lastBounceRef.current = store.leverBounceToken;
       leverSpringVelRef.current = -6.5;
       knockShakeRef.current = 0.22;
     }
-    if (dispenseToken !== lastDispenseRef.current) {
-      lastDispenseRef.current = dispenseToken;
+    if (store.dispenseToken !== lastDispenseRef.current) {
+      lastDispenseRef.current = store.dispenseToken;
       dispenseAgeRef.current = 0;
     }
     if (dispenseAgeRef.current >= 0) {
       dispenseAgeRef.current += dt;
-      if (store.stage === 'idle' || store.stage === 'intro') dispenseAgeRef.current = -1;
+      if (store.stage === 'idle' || store.stage === 'intro' || store.stage === 'cranking') {
+        dispenseAgeRef.current = -1;
+      }
     }
 
     if (knockShakeRef.current > 0) {
@@ -1933,8 +1935,8 @@ function CapsuleFocusSanctuary3D({
     const ct = state.clock.elapsedTime;
     const store = useGachaTheaterStore.getState();
 
-    if (popToken !== lastPopRef.current) {
-      lastPopRef.current = popToken;
+    if (store.popToken !== lastPopRef.current) {
+      lastPopRef.current = store.popToken;
       popWaveAgeRef.current = 0;
     }
     if (popWaveAgeRef.current >= 0) {
@@ -2194,16 +2196,16 @@ function HeroDispensedCapsule3D({
 
     smoothPullRef.current = THREE.MathUtils.damp(smoothPullRef.current, store.shellPullProgress, 16, safeDt);
 
-    if (dispenseToken !== lastDispenseRef.current) {
-      lastDispenseRef.current = dispenseToken;
+    if (store.dispenseToken !== lastDispenseRef.current) {
+      lastDispenseRef.current = store.dispenseToken;
       dispenseAgeRef.current = 0;
       upgradeAgeRef.current = -1;
       upgradeFiredRef.current = false;
       popAgeRef.current = -1;
     }
 
-    if (popToken !== lastPopRef.current) {
-      lastPopRef.current = popToken;
+    if (store.popToken !== lastPopRef.current) {
+      lastPopRef.current = store.popToken;
       popAgeRef.current = 0;
       effectOriginRef.current.copy(heroCenter);
       // 裂壳瞬间将 160 粒彩带实时染成当前稀有度专属配色（红/金/紫/蓝）！
@@ -2221,10 +2223,15 @@ function HeroDispensedCapsule3D({
       store.triggerCameraShake(0.12);
     }
 
-    if (dispenseAgeRef.current >= 0) {
+    if (store.stage === 'idle' || store.stage === 'intro' || store.stage === 'cranking') {
+      dispenseAgeRef.current = -1;
+      upgradeAgeRef.current = -1;
+      upgradeFiredRef.current = false;
+      popAgeRef.current = -1;
+    } else if (dispenseAgeRef.current >= 0) {
       dispenseAgeRef.current += safeDt;
 
-      // SSR 彩蛋演出：彩蛋滚到透明管道正中段（0.84s）瞬间触发「假紫变金」大爆发！
+      // SSR 彩蛋演出：彩蛋滚到透明管道正中段瞬间触发「假紫变金」大爆发！
       if (
         store.isSsrFakeout &&
         !upgradeFiredRef.current &&
@@ -2239,7 +2246,7 @@ function HeroDispensedCapsule3D({
         playGachaSsrUpgradeSfx();
       }
 
-      // 2.08s 飞抵镜头正中后进入 `capsule_ready`
+      // 飞抵镜头正中后进入 `capsule_ready`
       if (store.stage === 'dispensing' && dispenseAgeRef.current >= PHASE_LEAP_END) {
         store.setStage('capsule_ready');
       }
@@ -2652,17 +2659,18 @@ function GachaCameraRig({ elapsedRef }: { elapsedRef: React.MutableRefObject<num
     const store = useGachaTheaterStore.getState();
     const stage: GachaStage = store.stage;
 
-    if (dispenseToken !== lastDispenseRef.current) {
-      lastDispenseRef.current = dispenseToken;
+    if (store.dispenseToken !== lastDispenseRef.current) {
+      lastDispenseRef.current = store.dispenseToken;
       dispenseAgeRef.current = 0;
     }
-    if (dispenseAgeRef.current >= 0) {
+    if (stage === 'idle' || stage === 'intro' || stage === 'cranking') {
+      dispenseAgeRef.current = -1;
+    } else if (dispenseAgeRef.current >= 0) {
       dispenseAgeRef.current += dt;
-      if (stage === 'idle' || stage === 'intro') dispenseAgeRef.current = -1;
     }
 
-    if (cameraShakeToken !== lastShakeRef.current) {
-      lastShakeRef.current = cameraShakeToken;
+    if (store.cameraShakeToken !== lastShakeRef.current) {
+      lastShakeRef.current = store.cameraShakeToken;
       shakeAgeRef.current = 0;
       shakeAmpRef.current = store.cameraShakeStrength;
     }
@@ -2777,21 +2785,24 @@ export default function GachaStage3D() {
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    if (replayToken !== lastReplayRef.current) {
-      lastReplayRef.current = replayToken;
+    const store = useGachaTheaterStore.getState();
+    const curStage = store.stage;
+
+    if (store.replayToken !== lastReplayRef.current) {
+      lastReplayRef.current = store.replayToken;
       elapsedRef.current = 0;
       introDoneRef.current = false;
     }
     elapsedRef.current += dt;
 
-    if (dispenseToken !== lastDispenseRef.current) {
-      lastDispenseRef.current = dispenseToken;
+    if (store.dispenseToken !== lastDispenseRef.current) {
+      lastDispenseRef.current = store.dispenseToken;
       dispenseAgeRef.current = 0;
     }
-    const curStage = useGachaTheaterStore.getState().stage;
-    if (dispenseAgeRef.current >= 0) {
+    if (curStage === 'idle' || curStage === 'intro' || curStage === 'cranking') {
+      dispenseAgeRef.current = -1;
+    } else if (dispenseAgeRef.current >= 0) {
       dispenseAgeRef.current += dt;
-      if (curStage === 'idle' || curStage === 'intro') dispenseAgeRef.current = -1;
     }
 
     if (!introDoneRef.current && elapsedRef.current >= INTRO_DURATION) {
