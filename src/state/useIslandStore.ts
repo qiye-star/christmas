@@ -6,6 +6,7 @@
  */
 
 import { create } from 'zustand';
+import { isGlobalAudioMuted, setGlobalAudioMuted } from '../audio/globalAudio';
 import { giftConfig } from '../config/giftConfig';
 import type { LandmarkId, NodeId, Waypoint } from '../scene/navigation/pathGraph';
 import { LANDMARK_IDS, PATH_NODES, findPath } from '../scene/navigation/pathGraph';
@@ -91,7 +92,10 @@ export interface IslandRuntimeState {
   targetNodeId: LandmarkId | null;
   walkNodePath: NodeId[];
   walkWaypoints: Waypoint[];
+  walkRevision: number;
   isWalking: boolean;
+  soundMuted: boolean;
+  pureViewMode: boolean;
   bridgeRotated: boolean;
   atmosphereMode: AtmosphereMode;
   weatherMode: WeatherMode;
@@ -179,6 +183,9 @@ export interface IslandState extends PersistedIslandState, IslandRuntimeState {
   enterScene: (landmark: LandmarkId) => void;
   exitScene: () => void;
   setSceneTransitioning: (transitioning: boolean) => void;
+  setSoundMuted: (muted: boolean) => void;
+  toggleSoundMuted: () => void;
+  setPureViewMode: (pure: boolean) => void;
 }
 
 /* ------------------------------------------------------------------ */
@@ -358,7 +365,10 @@ const initialRuntime: IslandRuntimeState = {
   targetNodeId: null,
   walkNodePath: [],
   walkWaypoints: [],
+  walkRevision: 0,
   isWalking: false,
+  soundMuted: isGlobalAudioMuted(),
+  pureViewMode: false,
   bridgeRotated: false,
   atmosphereMode: 'christmas',
   weatherMode: 'normal',
@@ -487,14 +497,81 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   },
 
   /**
-   * 点击地标：以当前节点为起点计算路径并启动旅人行走。
-   * 桥未接通时 findPath 会把目标截断在 bridge_pivot，并附带中文引导。
+   * 点击地标：以当前节点（或行走中的实时位置）为起点计算路径并启动/丝滑改道。
+   * 行走途中再次点击任意其他地标，会从当前 3D 实时坐标平滑转向新目标，无需等待！
    */
   requestJourney: (landmark) => {
     const state = get();
 
     if (state.isWalking) {
-      set({ navigationNotice: '提灯旅人还在雪路上，等他走到再安排下一站吧。', introDone: true });
+      if (state.targetNodeId === landmark) {
+        return;
+      }
+
+      const curPos: Waypoint = [
+        travelerRuntimePosition.x,
+        travelerRuntimePosition.y,
+        travelerRuntimePosition.z,
+      ];
+      const allNodes = Object.values(PATH_NODES);
+      let nearestNode: NodeId = state.currentNodeId;
+      let nearestDistSq = Number.POSITIVE_INFINITY;
+
+      for (const node of allNodes) {
+        if (!state.bridgeRotated && node.id === 'observatory' && state.currentNodeId !== 'observatory') {
+          continue;
+        }
+        const dx = node.position[0] - curPos[0];
+        const dy = node.position[1] - curPos[1];
+        const dz = node.position[2] - curPos[2];
+        const dSq = dx * dx + dy * dy + dz * dz;
+        if (dSq < nearestDistSq) {
+          nearestDistSq = dSq;
+          nearestNode = node.id;
+        }
+      }
+
+      const result = findPath(nearestNode, landmark, state.bridgeRotated);
+      if (result.waypoints.length === 0) {
+        set({ navigationNotice: '这条雪路暂时无法抵达，换一个地标试试吧。', introDone: true });
+        return;
+      }
+
+      const nextWaypoints: Waypoint[] = [...result.waypoints];
+      // 若离第 0 个节点极近或已在第 0->1 段前进方向上，直接从当前实时位置平滑接入下一路径点，避免回头折返
+      if (nextWaypoints.length >= 2) {
+        const p0 = nextWaypoints[0];
+        const p1 = nextWaypoints[1];
+        const v01x = p1[0] - p0[0];
+        const v01z = p1[2] - p0[2];
+        const v0cx = curPos[0] - p0[0];
+        const v0cz = curPos[2] - p0[2];
+        const segLenSq = v01x * v01x + v01z * v01z;
+        const proj = segLenSq > 0.001 ? (v0cx * v01x + v0cz * v01z) / segLenSq : 0;
+        if (proj > 0.08 && proj < 0.95) {
+          nextWaypoints.shift();
+        }
+      }
+
+      const firstWp = nextWaypoints[0];
+      const distToFirst = firstWp
+        ? Math.hypot(firstWp[0] - curPos[0], firstWp[1] - curPos[1], firstWp[2] - curPos[2])
+        : 0;
+      if (!firstWp || distToFirst > 0.14) {
+        nextWaypoints.unshift(curPos);
+      }
+
+      set({
+        targetNodeId: landmark,
+        walkNodePath: result.nodePath,
+        walkWaypoints: nextWaypoints,
+        walkRevision: state.walkRevision + 1,
+        isWalking: true,
+        focusedLandmark: null,
+        activeModal: null,
+        navigationNotice: result.blockedByBridge ? NAVIGATION_NOTICE_BRIDGE_BLOCKED : null,
+        introDone: true,
+      });
       return;
     }
 
@@ -526,6 +603,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
       targetNodeId: landmark,
       walkNodePath: result.nodePath,
       walkWaypoints: result.waypoints,
+      walkRevision: state.walkRevision + 1,
       isWalking: true,
       focusedLandmark: null,
       activeModal: null,
@@ -696,6 +774,21 @@ export const useIslandStore = create<IslandState>((set, get) => ({
 
   setSceneTransitioning: (transitioning) => {
     set({ sceneTransitioning: transitioning });
+  },
+
+  setSoundMuted: (muted) => {
+    setGlobalAudioMuted(muted);
+    set({ soundMuted: muted });
+  },
+
+  toggleSoundMuted: () => {
+    const next = !get().soundMuted;
+    setGlobalAudioMuted(next);
+    set({ soundMuted: next });
+  },
+
+  setPureViewMode: (pure) => {
+    set({ pureViewMode: pure });
   },
 
   resetAll: () => {

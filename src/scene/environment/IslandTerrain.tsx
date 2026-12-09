@@ -6,11 +6,12 @@
  * 顶点色过渡（积雪 → 冰蓝岩壁 → 水下暗礁），并叠加星芒感应阵便于 Look-Dev 辨认。
  */
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
-import { RoundedBox } from '@react-three/drei';
+import { Html, RoundedBox } from '@react-three/drei';
 import * as THREE from 'three';
+import { unlockTreeAudio } from '../../audio/treeChime';
 import ModelSlot from '../components/ModelSlot';
 import { LANDMARK_META } from '../../config/landmarkMeta';
 import { PATH_NODES, findPath } from '../navigation/pathGraph';
@@ -473,108 +474,170 @@ function InstancedPines() {
 /* ------------------------------------------------------------------ */
 /* 通用小件                                                             */
 /* ------------------------------------------------------------------ */
+/* 精致 3D 空间悬浮地标铭牌（替代粗糙圆环竖棍 + 替代底部 7 格地标栏）     */
+/* ------------------------------------------------------------------ */
 
-function StarBeacon({
-  position,
-  color,
-  offset = 0,
+function createSoftHaloTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size * 0.48);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.55)');
+    g.addColorStop(0.45, 'rgba(255, 240, 210, 0.16)');
+    g.addColorStop(1, 'rgba(255, 240, 210, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function FloatingLandmarkBadge({
   landmarkId,
-  onClick,
+  groundPosition,
+  pinHeight,
+  offset = 0,
 }: {
-  position: [number, number, number];
-  color: string;
+  landmarkId: LandmarkId;
+  groundPosition: [number, number, number];
+  pinHeight: number;
   offset?: number;
-  landmarkId?: LandmarkId;
-  onClick?: () => void;
 }) {
-  const isVisited = useIslandStore((state) =>
-    landmarkId ? state.visitedLandmarks.includes(landmarkId) : false,
-  );
-  const accent = useMemo(
-    () => new THREE.Color(isVisited ? '#FFD875' : color),
-    [color, isVisited],
-  );
-  const ringGeometry = useMemo(() => {
-    const geometry = new THREE.RingGeometry(0.68, 0.88, 48);
-    geometry.rotateX(-Math.PI / 2);
-    return geometry;
-  }, []);
-  const beamGeometry = useMemo(() => new THREE.CylinderGeometry(0.025, 0.11, 1.65, 8, 1, true), []);
-  const starGeometry = useMemo(() => new THREE.OctahedronGeometry(0.145, 0), []);
-  const ringMaterial = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: accent.clone().multiplyScalar(1.45),
-        transparent: true,
-        opacity: 0.58,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      }),
-    [accent],
-  );
-  const beamMaterial = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: accent.clone().multiplyScalar(1.0),
-        transparent: true,
-        opacity: 0.13,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      }),
-    [accent],
-  );
-  const starMaterial = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: accent.clone().multiplyScalar(1.5),
-        toneMapped: false,
-      }),
-    [accent],
-  );
-  const ringRef = useRef<THREE.Mesh>(null);
-  const starRef = useRef<THREE.Mesh>(null);
+  const meta = LANDMARK_META[landmarkId];
+  const isVisited = useIslandStore((s) => s.visitedLandmarks.includes(landmarkId));
+  const isWalking = useIslandStore((s) => s.isWalking);
+  const targetNodeId = useIslandStore((s) => s.targetNodeId);
+  const focusedLandmark = useIslandStore((s) => s.focusedLandmark);
+  const bridgeRotated = useIslandStore((s) => s.bridgeRotated);
+  const activeScene = useIslandStore((s) => s.activeScene);
+  const cameraLayer = useIslandStore((s) => s.cameraLayer);
+  const pureViewMode = useIslandStore((s) => s.pureViewMode);
+
+  const isHeading = isWalking && targetNodeId === landmarkId;
+  const isFocused = focusedLandmark === landmarkId;
+  const isBridgeLocked = landmarkId === 'observatory' && !bridgeRotated;
+  const showFloatingPin = activeScene === null && cameraLayer === 'overview' && !pureViewMode;
+
+  const haloTex = useMemo(createSoftHaloTexture, []);
+  const haloRef = useRef<THREE.Mesh>(null);
+  const pinGroupRef = useRef<THREE.Group>(null);
+
+  useEffect(() => {
+    return () => {
+      haloTex.dispose();
+    };
+  }, [haloTex]);
 
   useFrame((state) => {
-    const elapsed = state.clock.elapsedTime + offset;
-    if (ringRef.current) {
-      ringRef.current.rotation.z = elapsed * 0.55;
-      ringRef.current.scale.setScalar(1 + Math.sin(elapsed * 1.4) * 0.05);
+    const t = state.clock.elapsedTime + offset;
+    if (haloRef.current) {
+      const s = (isHeading ? 1.24 : 1.0) + Math.sin(t * 1.9) * 0.08;
+      haloRef.current.scale.set(s, s, 1);
     }
-    if (starRef.current) {
-      starRef.current.position.y = 1.72 + Math.sin(elapsed * 1.6) * 0.12;
-      starRef.current.rotation.y = elapsed * 0.9;
-      starRef.current.rotation.x = Math.sin(elapsed * 0.7) * 0.3;
+    if (pinGroupRef.current) {
+      pinGroupRef.current.position.y = pinHeight + Math.sin(t * 1.55) * 0.1;
     }
   });
 
+  const handleSelect = () => {
+    if (landmarkId === 'tree') {
+      unlockTreeAudio();
+    }
+    useIslandStore.getState().requestJourney(landmarkId);
+  };
+
   return (
-    <group position={position}>
-      {onClick ? (
-        <mesh
-          position-y={0.95}
-          onClick={(event) => {
-            event.stopPropagation();
-            onClick();
-          }}
-          onPointerOver={(event) => {
-            event.stopPropagation();
-            document.body.style.cursor = 'pointer';
-          }}
-          onPointerOut={() => {
-            document.body.style.cursor = '';
-          }}
-        >
-          <cylinderGeometry args={[0.92, 0.92, 2.0, 12]} />
-          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-        </mesh>
+    <group position={groundPosition}>
+      {/* 地面极柔星辉呼吸光晕（零硬边圆环、零灰白竖棍！） */}
+      <mesh ref={haloRef} position-y={0.05} rotation={[-Math.PI / 2, 0, 0]}>
+        <planeGeometry args={[1.65, 1.65]} />
+        <meshBasicMaterial
+          map={haloTex}
+          color={isVisited ? '#FFE29E' : meta.accent}
+          transparent
+          opacity={isHeading ? 0.62 : 0.34}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+
+      {/* 3D 空间锚定精致磨砂玻璃悬浮铭牌 */}
+      {showFloatingPin ? (
+        <group ref={pinGroupRef} position={[0, pinHeight, 0]}>
+          <Html center zIndexRange={[16, 0]} style={{ pointerEvents: 'auto' }}>
+            <div className="flex flex-col items-center select-none">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleSelect();
+                }}
+                aria-label={`前往${meta.name}`}
+                style={{
+                  borderColor: isHeading
+                    ? '#FFE5A0'
+                    : isFocused || isVisited
+                      ? `${meta.accent}95`
+                      : 'rgba(255,255,255,0.26)',
+                  boxShadow: isHeading
+                    ? `0 0 18px ${meta.accent}78, 0 8px 22px rgba(0,0,0,0.52)`
+                    : `0 6px 18px rgba(0,0,0,0.45), 0 0 12px ${meta.accent}24`,
+                }}
+                className={`group relative flex items-center gap-1 whitespace-nowrap rounded-full border px-2 py-[3px] text-[0.62rem] font-medium tracking-wide backdrop-blur-xl transition duration-200 hover:-translate-y-0.5 hover:scale-105 active:scale-95 ${
+                  isHeading
+                    ? 'bg-[#172348]/92 text-amber-50'
+                    : 'bg-[#0A132A]/78 text-slate-100 hover:bg-[#132042]/90'
+                }`}
+              >
+                <span className="text-[0.7rem] leading-none" aria-hidden="true">
+                  {meta.emoji}
+                </span>
+                <span className="leading-none">{meta.shortName}</span>
+
+                {isHeading ? (
+                  <span className="ml-0.5 inline-flex h-1.5 w-1.5 animate-ping rounded-full bg-[#FFE29A]" />
+                ) : isBridgeLocked ? (
+                  <span className="ml-0.5 text-[0.58rem] opacity-80" aria-hidden="true">
+                    🔒
+                  </span>
+                ) : isVisited ? (
+                  <span className="ml-0.5 text-[0.56rem] text-amber-200" aria-hidden="true">
+                    ✦
+                  </span>
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    className="ml-0.5 h-1.5 w-1.5 rounded-full animate-pulse"
+                    style={{ backgroundColor: meta.accent, boxShadow: `0 0 6px ${meta.accent}` }}
+                  />
+                )}
+              </button>
+
+              {/* 极细星光牵引竖线 + 微光锚点 */}
+              <div
+                aria-hidden="true"
+                className="h-3.5 w-[1px]"
+                style={{
+                  background: `linear-gradient(to bottom, ${isHeading ? '#FFE5A0' : meta.accent}CC, transparent)`,
+                }}
+              />
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 -mt-0.5 rounded-full"
+                style={{
+                  backgroundColor: isHeading ? '#FFF0C2' : meta.accent,
+                  boxShadow: `0 0 8px ${meta.accent}`,
+                }}
+              />
+            </div>
+          </Html>
+        </group>
       ) : null}
-      <mesh ref={ringRef} geometry={ringGeometry} material={ringMaterial} position-y={0.07} />
-      <mesh geometry={beamGeometry} material={beamMaterial} position-y={0.9} />
-      <mesh ref={starRef} geometry={starGeometry} material={starMaterial} position-y={1.72} />
     </group>
   );
 }
@@ -1274,7 +1337,6 @@ function LakeDock() {
 
       <FloatingLanterns />
       <PaperBoat />
-      <StarBeacon position={[10.35, 0.2, -2.2]} color={LANDMARK_META.lake.accent} offset={1.2} />
     </group>
   );
 }
@@ -2222,8 +2284,6 @@ function Observatory() {
           </mesh>
         </group>
       ))}
-
-      <StarBeacon position={[1.95, 0, -0.35]} color={LANDMARK_META.observatory.accent} offset={2.4} />
     </group>
   );
 }
@@ -2459,41 +2519,14 @@ export default function IslandTerrain() {
       <PetCorner />
       <Observatory />
 
-      <StarBeacon
-        position={[0.85, 0.2, 9.55]}
-        color={LANDMARK_META.postbox.accent}
-        offset={0.4}
-        landmarkId="postbox"
-        onClick={() => useIslandStore.getState().requestJourney('postbox')}
-      />
-      <StarBeacon
-        position={[8.15, 0.2, 7.25]}
-        color={LANDMARK_META.gacha.accent}
-        offset={2.9}
-        landmarkId="gacha"
-        onClick={() => useIslandStore.getState().requestJourney('gacha')}
-      />
-      <StarBeacon
-        position={[1.8, 2.2, 1.05]}
-        color={LANDMARK_META.tree.accent}
-        offset={4.2}
-        landmarkId="tree"
-        onClick={() => useIslandStore.getState().requestJourney('tree')}
-      />
-      <StarBeacon
-        position={[-7.5, 2.16, 1.9]}
-        color={LANDMARK_META.cabin.accent}
-        offset={1.6}
-        landmarkId="cabin"
-        onClick={() => useIslandStore.getState().requestJourney('cabin')}
-      />
-      <StarBeacon
-        position={[-4.8, 2.18, -4.2]}
-        color={LANDMARK_META.pet.accent}
-        offset={3.5}
-        landmarkId="pet"
-        onClick={() => useIslandStore.getState().requestJourney('pet')}
-      />
+      {/* 7 大地标 3D 精致玻璃悬浮铭牌（精调 390×844 竖屏等距投影，7 枚 100% 错落不重叠、不裁边） */}
+      <FloatingLandmarkBadge landmarkId="postbox" groundPosition={[0.25, 0.2, 8.65]} pinHeight={2.0} offset={0.2} />
+      <FloatingLandmarkBadge landmarkId="gacha" groundPosition={[6.45, 0.2, 5.95]} pinHeight={2.35} offset={1.1} />
+      <FloatingLandmarkBadge landmarkId="lake" groundPosition={[8.55, 0.2, -1.15]} pinHeight={2.0} offset={2.0} />
+      <FloatingLandmarkBadge landmarkId="tree" groundPosition={[0.45, 2.18, -1.05]} pinHeight={4.5} offset={2.9} />
+      <FloatingLandmarkBadge landmarkId="cabin" groundPosition={[-7.35, 2.0, 0.75]} pinHeight={2.65} offset={3.8} />
+      <FloatingLandmarkBadge landmarkId="pet" groundPosition={[-6.55, 2.0, -5.85]} pinHeight={3.95} offset={4.7} />
+      <FloatingLandmarkBadge landmarkId="observatory" groundPosition={[0, 4.8, -11.1]} pinHeight={2.55} offset={5.6} />
 
       {lampPositions.map((position, index) => (
         <StreetLamp key={`lamp-${index}`} position={position} />

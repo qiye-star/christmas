@@ -64,13 +64,14 @@ export default function ChristmasTreeScene() {
   const triggerFirework = useTreeTheaterStore((s) => s.triggerFirework);
   const resetForEnter = useTreeTheaterStore((s) => s.resetForEnter);
 
-  const [muted, setMuted] = useState(false);
+  const soundMuted = useIslandStore((state) => state.soundMuted);
   const [statusBanner, setStatusBanner] = useState<{ id: string; text: string } | null>(null);
   const [chargeVisual, setChargeVisual] = useState<{ x: number; y: number } | null>(null);
 
   const wandCanvasRef = useRef<HTMLCanvasElement>(null);
   const wandSparksRef = useRef<WandSpark[]>([]);
-  const mutedRef = useRef(false);
+  const mutedRef = useRef(soundMuted);
+  mutedRef.current = soundMuted;
   const exitingRef = useRef(false);
   const bannerTimerRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
@@ -374,20 +375,6 @@ export default function ChristmasTreeScene() {
     showToast('🏮 一盏暖金许愿孔明灯已缓缓升入星河夜空', 3200);
   }, [triggerLantern, showToast]);
 
-  const handleToggleMute = useCallback(() => {
-    setMuted((prev) => {
-      const next = !prev;
-      mutedRef.current = next;
-      if (next) {
-        stopTreeChime();
-      } else {
-        unlockTreeAudio();
-        playStarSparkleChime(false);
-      }
-      return next;
-    });
-  }, []);
-
   const activePalette = TREE_THEMES[themeId];
   const showLetterbox = !phaseReady && autoCamera;
 
@@ -445,10 +432,10 @@ export default function ChristmasTreeScene() {
         ) : null}
       </AnimatePresence>
 
-      {/* 顶部极简透明悬浮栏：返回星岛 + 静音 */}
+      {/* 顶部极简透明悬浮栏：返回星岛（右上角由全局声音按钮接管） */}
       <header
         data-tree-hud="true"
-        className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between px-4 pb-2 pt-[max(1rem,env(safe-area-inset-top))] transition-opacity duration-500 ${
+        className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between pb-2 pl-4 pr-[4.25rem] pt-[max(1rem,env(safe-area-inset-top))] transition-opacity duration-500 ${
           showLetterbox ? 'opacity-65 hover:opacity-100' : 'opacity-100'
         }`}
       >
@@ -459,15 +446,6 @@ export default function ChristmasTreeScene() {
         >
           <span aria-hidden="true">←</span>
           <span>返回果冻星岛</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handleToggleMute}
-          aria-label={muted ? '开启圣诞树星铃音效' : '静音圣诞树星铃音效'}
-          className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/35 text-sm text-slate-100 shadow-[0_8px_24px_rgba(0,0,0,0.45)] backdrop-blur-xl transition hover:border-white/30 hover:bg-black/50 active:scale-95"
-        >
-          {muted ? '🔇' : '🔔'}
         </button>
       </header>
 

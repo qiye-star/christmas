@@ -12,18 +12,23 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
-  Flame,
+  CheckCircle2,
   KeyRound,
   Mail,
+  Move,
   RotateCcw,
   Send,
   Sparkles,
   Stamp,
   X,
 } from 'lucide-react';
-import { sendPostboxReplyEmailApi } from '../api/postboxMailClient';
+import {
+  fetchPostboxMailStatus,
+  sendPostboxReplyEmailApi,
+} from '../api/postboxMailClient';
 import {
   playChainBreakSfx,
+  playEnvelopeSliceTickSfx,
   playPostboxIntroSfx,
   playReplyDropSfx,
   playStampReceiptAndPlaneSfx,
@@ -175,6 +180,158 @@ function AnnotatedParagraph({
       </button>
       {after}
     </span>
+  );
+}
+
+/**
+ * 触感式「按住 3D 蜡封向任意方向拉扯 · 震碎启封」全屏弹性金丝交互层。
+ *
+ * - 手指/鼠标按住信封或蜡封向外拖拉 ≥ 76px：
+ *   实时拉出一条连接起点的发光弹性金丝与张力光环，同步驱动 WebGL 中 16 块立体蜡封龟裂震颤；
+ * - 未拉满松手：弹性回弹复原；拉满瞬间：触发 16 块 3D 蜡封爆裂星散！
+ */
+const WAX_PULL_THRESHOLD_PX = 76;
+
+function DragWaxSealOverlay({
+  variant,
+  onTriggerExplode,
+}: {
+  variant: 'open' | 'secret';
+  onTriggerExplode: () => void;
+}) {
+  const setWaxPullProgress = usePostboxTheaterStore((s) => s.setWaxPullProgress);
+  const [dragState, setDragState] = useState<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+    progress: number;
+  }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    curX: 0,
+    curY: 0,
+    progress: 0,
+  });
+
+  const firedRef = useRef(false);
+  const lastTickRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      setWaxPullProgress(0);
+    };
+  }, [setWaxPullProgress]);
+
+  const strokePrimary = variant === 'open' ? '#FFE49C' : '#B8E0FF';
+  const strokeGlow = variant === 'open' ? 'rgba(255, 186, 110, 0.75)' : 'rgba(130, 196, 255, 0.78)';
+
+  return (
+    <div
+      data-testid="wax-drag-surface"
+      onPointerDown={(e) => {
+        if (firedRef.current) return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        lastTickRef.current = 0;
+        setDragState({
+          active: true,
+          startX: e.clientX,
+          startY: e.clientY,
+          curX: e.clientX,
+          curY: e.clientY,
+          progress: 0,
+        });
+      }}
+      onPointerMove={(e) => {
+        if (!dragState.active || firedRef.current) return;
+        const dx = e.clientX - dragState.startX;
+        const dy = e.clientY - dragState.startY;
+        const dist = Math.hypot(dx, dy);
+        const progress = Math.max(0, Math.min(1, dist / WAX_PULL_THRESHOLD_PX));
+        setWaxPullProgress(progress);
+
+        if (Math.abs(progress - lastTickRef.current) >= 0.16) {
+          lastTickRef.current = progress;
+          playEnvelopeSliceTickSfx(progress);
+        }
+
+        if (progress >= 1) {
+          firedRef.current = true;
+          setDragState((prev) => ({ ...prev, active: false, progress: 1 }));
+          onTriggerExplode();
+          return;
+        }
+
+        setDragState((prev) => ({
+          ...prev,
+          curX: e.clientX,
+          curY: e.clientY,
+          progress,
+        }));
+      }}
+      onPointerUp={() => {
+        if (firedRef.current) return;
+        setWaxPullProgress(0);
+        setDragState((prev) => ({ ...prev, active: false, progress: 0 }));
+      }}
+      onPointerCancel={() => {
+        if (firedRef.current) return;
+        setWaxPullProgress(0);
+        setDragState((prev) => ({ ...prev, active: false, progress: 0 }));
+      }}
+      className="pointer-events-auto fixed inset-x-0 bottom-24 top-20 z-30 cursor-grab touch-none select-none active:cursor-grabbing"
+      aria-label="按住蜡封向任意方向拖动以震碎启封"
+    >
+      {/* 拖动时实时绘制发光弹性金丝与指尖蓄力星环 */}
+      {dragState.active ? (
+        <svg className="pointer-events-none fixed inset-0 h-full w-full" aria-hidden="true">
+          <defs>
+            <filter id="wax-cord-glow" x="-40%" y="-40%" width="180%" height="180%">
+              <feGaussianBlur stdDeviation="4" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
+          </defs>
+          {/* 起点蓄力扩散环 */}
+          <circle
+            cx={dragState.startX}
+            cy={dragState.startY}
+            r={16 + dragState.progress * 26}
+            fill="none"
+            stroke={strokePrimary}
+            strokeWidth={1.6 + dragState.progress * 1.4}
+            strokeDasharray="6 6"
+            opacity={0.45 + dragState.progress * 0.55}
+            filter="url(#wax-cord-glow)"
+          />
+          {/* 弹性金丝连线 */}
+          <line
+            x1={dragState.startX}
+            y1={dragState.startY}
+            x2={dragState.curX}
+            y2={dragState.curY}
+            stroke={strokePrimary}
+            strokeWidth={2 + dragState.progress * 2.5}
+            strokeLinecap="round"
+            filter="url(#wax-cord-glow)"
+          />
+          {/* 指尖牵引星核 */}
+          <circle
+            cx={dragState.curX}
+            cy={dragState.curY}
+            r={8 + dragState.progress * 7}
+            fill={strokeGlow}
+            stroke="#FFFFFF"
+            strokeWidth={1.5}
+            filter="url(#wax-cord-glow)"
+          />
+        </svg>
+      ) : null}
+    </div>
   );
 }
 
@@ -546,6 +703,7 @@ export default function PostboxScene() {
   const stampedSecret = usePostboxTheaterStore((s) => s.stampedSecret);
   const sealShatterToken = usePostboxTheaterStore((s) => s.sealShatterToken);
   const sealShatterTarget = usePostboxTheaterStore((s) => s.sealShatterTarget);
+  const waxPullProgress = usePostboxTheaterStore((s) => s.waxPullProgress);
   const replies = usePostboxTheaterStore((s) => s.replies);
   const resetForEnter = usePostboxTheaterStore((s) => s.resetForEnter);
   const setStage = usePostboxTheaterStore((s) => s.setStage);
@@ -568,6 +726,7 @@ export default function PostboxScene() {
   const [replyMoodStamp, setReplyMoodStamp] = useState<string>(REPLY_MOOD_STAMPS[1]);
   const [replyDeliveringText, setReplyDeliveringText] = useState<string | null>(null);
   const [showSavedReplies, setShowSavedReplies] = useState(false);
+  const [mailReady, setMailReady] = useState<boolean | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const exitingRef = useRef(false);
@@ -593,28 +752,36 @@ export default function PostboxScene() {
     return clearTimers;
   }, [resetForEnter, clearTimers]);
 
-  // 统一监听 3D 蜡封爆裂信号（无论用户直接点 3D 蜡封还是点下方微光按钮，均 100% 同步音效、三段字幕与掀盖跃纸！）
+  // 进入回信页时动态探测 FastAPI QQ 邮箱直达状态，点亮「极光直达 QQ 邮箱已就绪」微标
+  useEffect(() => {
+    if (stage !== 'reply') return;
+    let cancelled = false;
+    void fetchPostboxMailStatus().then((res) => {
+      if (!cancelled) setMailReady(Boolean(res.configured));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [stage]);
+
+  // 统一监听 3D 蜡封爆裂信号（拖动拉满后 0.14s 瞬间轰然爆裂 → 0.58s 掀盖 → 1.54s 跃纸！）
   useEffect(() => {
     if (sealShatterToken === handledSealTokenRef.current) return;
     handledSealTokenRef.current = sealShatterToken;
 
     playWaxSealCrackSfx();
-    setUnsealPhaseText('✦ 蛛网金纹蔓延 · 蜡封正在蓄力裂解…');
+    setUnsealPhaseText('✨ 蜡封轰然爆裂星散！');
 
     const t1 = window.setTimeout(() => {
-      setUnsealPhaseText('✨ 蜡封轰然爆裂星散！');
+      setUnsealPhaseText('✦ 信封缓缓打开 · 高定祝福信笺正跃出…');
     }, 620);
 
     const t2 = window.setTimeout(() => {
-      setUnsealPhaseText('✦ 信封缓缓打开 · 高定祝福信笺正跃出…');
-    }, 1140);
-
-    const t3 = window.setTimeout(() => {
       setUnsealPhaseText(null);
       setStage(sealShatterTarget === 'open' ? 'reading_open' : 'reading_secret');
-    }, 2020);
+    }, 1540);
 
-    timersRef.current.push(t1, t2, t3);
+    timersRef.current.push(t1, t2);
   }, [sealShatterToken, sealShatterTarget, setStage]);
 
   const handleExit = useCallback(() => {
@@ -759,8 +926,8 @@ export default function PostboxScene() {
         className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[9vh] max-h-[76px] bg-black/92"
       />
 
-      {/* 顶部极简透明悬浮栏 */}
-      <header className="pointer-events-none relative z-40 flex items-center justify-between gap-2 px-4 pb-2 pt-[max(0.95rem,env(safe-area-inset-top))]">
+      {/* 顶部极简透明悬浮栏（右侧预留全局右上角声音按钮空间） */}
+      <header className="pointer-events-none relative z-40 flex items-center justify-between gap-2 pb-2 pl-4 pr-[4.25rem] pt-[max(0.95rem,env(safe-area-inset-top))]">
         <button
           type="button"
           onClick={handleExit}
@@ -831,7 +998,7 @@ export default function PostboxScene() {
         }`}
       >
         <AnimatePresence mode="wait">
-          {/* 阶段 1：4.2s 电影大片开场字幕 */}
+          {/* 阶段 1：3.85s 星羽旋流电影大片开场字幕 */}
           {stage === 'intro' ? (
             <motion.div
               key="postbox-intro-hint"
@@ -841,7 +1008,7 @@ export default function PostboxScene() {
               className="mx-auto flex flex-col items-center gap-2 pb-1 text-center"
             >
               <p className="rounded-full border border-amber-200/28 bg-black/55 px-4 py-1.5 text-[0.72rem] tracking-[0.16em] text-amber-100/92 backdrop-blur-xl">
-                ✦ 北极星辉门扉开启 · 极光信使正在唤醒星境邮筒…
+                ✦ 星羽折纸穿越极光雪谷 · 正在唤醒午夜邮筒…
               </p>
             </motion.div>
           ) : null}
@@ -896,14 +1063,14 @@ export default function PostboxScene() {
             </motion.div>
           ) : null}
 
-          {/* 阶段 3A：公开信点击 3D 蜡封爆裂启封（彻底移除横线滑轨！） */}
+          {/* 阶段 3A：公开信直接按住拖动蜡封拉扯 → 16 块 3D 蜡封爆裂解体 */}
           {stage === 'inspect_open' ? (
             <motion.div
               key="inspect-open-panel"
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 14 }}
-              className="pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-2.5 pb-1"
+              className="pointer-events-auto mx-auto flex w-full max-w-md flex-col items-center gap-2 pb-1"
             >
               {unsealPhaseText ? (
                 <motion.p
@@ -916,21 +1083,24 @@ export default function PostboxScene() {
                 </motion.p>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => handleTriggerWaxExplosion('open')}
-                    className="group inline-flex items-center gap-2 rounded-full border border-amber-200/55 bg-gradient-to-r from-[#8B1A3A]/90 via-[#B63252]/90 to-[#CE7F35]/90 px-6 py-2.5 text-xs font-semibold tracking-widest text-amber-50 shadow-[0_0_28px_rgba(255,196,120,0.42)] backdrop-blur-xl transition hover:scale-[1.03] hover:brightness-110 active:scale-95"
-                  >
-                    <Flame className="h-3.5 w-3.5 text-amber-200 transition group-hover:rotate-12" />
-                    <span>轻点唤醒 · 蜡封爆裂启封</span>
-                  </button>
-                  <p className="text-[0.66rem] tracking-wider text-amber-100/75">
-                    也可直接点击上方 3D 酒红蜡封本体
-                  </p>
+                  <DragWaxSealOverlay
+                    variant="open"
+                    onTriggerExplode={() => handleTriggerWaxExplosion('open')}
+                  />
+                  <div className="pointer-events-none flex flex-col items-center gap-1.5">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-amber-200/45 bg-black/55 px-5 py-2 text-xs font-medium tracking-widest text-amber-100 shadow-[0_0_24px_rgba(255,214,132,0.28)] backdrop-blur-xl">
+                      <Move className="h-3.5 w-3.5 text-amber-200" />
+                      <span>
+                        {waxPullProgress > 0.05
+                          ? `✦ 正在拉扯蜡封 ${Math.round(waxPullProgress * 100)}% · 继续拉开震碎！`
+                          : '按住上方 3D 蜡封向任意方向拉扯 · 震碎启封'}
+                      </span>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setStage('choose')}
-                    className="inline-flex items-center gap-1 text-[0.7rem] text-slate-300/80 hover:text-white"
+                    className="relative z-40 inline-flex items-center gap-1 text-[0.7rem] text-slate-300/80 hover:text-white"
                   >
                     <ArrowLeft className="h-3 w-3" />
                     返回重选信封
@@ -1028,21 +1198,24 @@ export default function PostboxScene() {
                 </motion.p>
               ) : (
                 <>
-                  <button
-                    type="button"
-                    onClick={() => handleTriggerWaxExplosion('secret')}
-                    className="group inline-flex items-center gap-2 rounded-full border border-sky-200/55 bg-gradient-to-r from-[#1D3270]/90 via-[#2E54A8]/90 to-[#5689E2]/90 px-6 py-2.5 text-xs font-semibold tracking-widest text-sky-50 shadow-[0_0_28px_rgba(128,188,255,0.42)] backdrop-blur-xl transition hover:scale-[1.03] hover:brightness-110 active:scale-95"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-sky-200 transition group-hover:rotate-12" />
-                    <span>轻点唤醒 · 蓝金蜡封爆裂启封</span>
-                  </button>
-                  <p className="text-[0.66rem] tracking-wider text-sky-100/75">
-                    也可直接点击上方 3D 蓝金蜡封本体
-                  </p>
+                  <DragWaxSealOverlay
+                    variant="secret"
+                    onTriggerExplode={() => handleTriggerWaxExplosion('secret')}
+                  />
+                  <div className="pointer-events-none flex flex-col items-center gap-1.5">
+                    <div className="inline-flex items-center gap-2 rounded-full border border-sky-200/45 bg-black/55 px-5 py-2 text-xs font-medium tracking-widest text-sky-100 shadow-[0_0_24px_rgba(128,188,255,0.28)] backdrop-blur-xl">
+                      <Move className="h-3.5 w-3.5 text-sky-200" />
+                      <span>
+                        {waxPullProgress > 0.05
+                          ? `✦ 正在拉扯蓝金蜡封 ${Math.round(waxPullProgress * 100)}% · 继续拉开震碎！`
+                          : '按住上方 3D 蓝金蜡封向任意方向拉扯 · 震碎启封'}
+                      </span>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setStage('choose')}
-                    className="inline-flex items-center gap-1 text-[0.7rem] text-slate-300/80 hover:text-white"
+                    className="relative z-40 inline-flex items-center gap-1 text-[0.7rem] text-slate-300/80 hover:text-white"
                   >
                     <ArrowLeft className="h-3 w-3" />
                     返回重选信封
@@ -1117,7 +1290,18 @@ export default function PostboxScene() {
                         <h2 className="mt-1 font-serif text-base font-bold tracking-wider text-[#6A1D35]">
                           致 2027 年的我们：
                         </h2>
-                        <div className="mt-1 h-[1.5px] w-20 rounded-full bg-gradient-to-r from-[#C89444] to-transparent" />
+                        <div className="mt-1 flex items-center gap-2">
+                          <div className="h-[1.5px] w-16 rounded-full bg-gradient-to-r from-[#C89444] to-transparent" />
+                          {mailReady ? (
+                            <span
+                              data-testid="qq-mail-ready-badge"
+                              className="inline-flex items-center gap-1 rounded-full border border-emerald-700/25 bg-emerald-700/10 px-2 py-0.5 text-[0.58rem] font-medium text-emerald-900"
+                            >
+                              <CheckCircle2 className="h-3 w-3 text-emerald-700" />
+                              极光直达 QQ 邮箱已就绪
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
 
                       <div className="flex items-start gap-2">

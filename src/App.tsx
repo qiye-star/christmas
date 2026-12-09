@@ -8,6 +8,7 @@ import ObservatoryScene from './scenes/ObservatoryScene';
 import PetScene from './scenes/PetScene';
 import PostboxScene from './scenes/PostboxScene';
 import LookDevHud from './ui/LookDevHud';
+import GlobalAudioToggle from './ui/GlobalAudioToggle';
 import WinterIslandCanvas, { LookDevFallback, isWebGLAvailable } from './scene/WinterIslandCanvas';
 import { useIslandStore } from './state/useIslandStore';
 
@@ -37,6 +38,7 @@ export default function App() {
       />
 
       <LookDevHud />
+      <GlobalAudioToggle />
 
       <AnimatePresence>
         {sceneTransitioning ? (

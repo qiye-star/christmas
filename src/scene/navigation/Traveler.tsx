@@ -18,9 +18,12 @@ import type { Waypoint } from './pathGraph';
 import { travelerRuntimePosition, useIslandStore } from '../../state/useIslandStore';
 import { hubRuntime } from '../hubRuntime';
 import { triggerSeaRipple } from '../environment/seaRipple';
+import { createPinpointStarTexture } from '../../scenes/treeTextures';
 
 const FOOTPRINT_COUNT = 36;
 const FOOTPRINT_LIFE = 4.6;
+const PATH_PREVIEW_POINTS = 64;
+const PATH_PREVIEW_LIFE = 1.65;
 const WALK_SPEED = 2.35;
 const WALK_PHASE_SPEED = 8.4;
 const IDLE_THRESHOLD_SEC = 3.0;
@@ -74,6 +77,7 @@ function createFootprintGeometry(): THREE.BufferGeometry {
 export default function Traveler() {
   const isWalking = useIslandStore((state) => state.isWalking);
   const walkWaypoints = useIslandStore((state) => state.walkWaypoints);
+  const walkRevision = useIslandStore((state) => state.walkRevision);
   const currentNodeId = useIslandStore((state) => state.currentNodeId);
 
   const groupRef = useRef<THREE.Group>(null);
@@ -84,6 +88,10 @@ export default function Traveler() {
   const lanternRef = useRef<THREE.Group>(null);
   const lanternLightRef = useRef<THREE.PointLight>(null);
   const footprintsRef = useRef<THREE.InstancedMesh>(null);
+  const pathPreviewRef = useRef<THREE.Points>(null);
+  const pathPreviewMatRef = useRef<THREE.PointsMaterial>(null);
+  const pathPreviewAgeRef = useRef(-1);
+  const wasWalkingRef = useRef(false);
 
   const spriteGroupRef = useRef<THREE.Group>(null);
   const spriteHaloRef = useRef<THREE.Mesh>(null);
@@ -145,6 +153,21 @@ export default function Traveler() {
   );
 
   const footprintGeometry = useMemo(createFootprintGeometry, []);
+  const pinpointStarTex = useMemo(createPinpointStarTexture, []);
+  const pathPreviewGeometry = useMemo(() => {
+    const pos = new Float32Array(PATH_PREVIEW_POINTS * 3);
+    pos.fill(-999);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    return geo;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      pinpointStarTex.dispose();
+      pathPreviewGeometry.dispose();
+    };
+  }, [pinpointStarTex, pathPreviewGeometry]);
   const footprintMaterial = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -193,6 +216,7 @@ export default function Traveler() {
   useEffect(() => {
     if (!isWalking || walkWaypoints.length === 0) {
       curveRef.current = null;
+      wasWalkingRef.current = false;
       return;
     }
 
@@ -203,6 +227,7 @@ export default function Traveler() {
       curveLengthRef.current = 0;
       progressRef.current = 0;
       finishedRef.current = false;
+      wasWalkingRef.current = false;
       return;
     }
 
@@ -215,16 +240,30 @@ export default function Traveler() {
     progressRef.current = 0;
     stepAccumulatorRef.current = 0;
     finishedRef.current = false;
-    walkPhaseRef.current = 0;
+
+    // 刷新 1.65s 星尘指引流光路线预览（让起步与中途改道清晰可见！）
+    const attr = pathPreviewGeometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < PATH_PREVIEW_POINTS; i += 1) {
+      const u = i / Math.max(1, PATH_PREVIEW_POINTS - 1);
+      const p = curve.getPointAt(u);
+      attr.setXYZ(i, p.x, p.y + 0.17, p.z);
+    }
+    attr.needsUpdate = true;
+    pathPreviewAgeRef.current = 0;
 
     const group = groupRef.current;
     if (group) {
-      group.position.copy(points[0]);
-      const tangent = curve.getTangentAt(0);
-      yawRef.current = Math.atan2(tangent.x, tangent.z);
-      group.rotation.y = yawRef.current;
+      if (!wasWalkingRef.current) {
+        // 首次起步对齐起点；中途改道时保留当前实时朝向与步伐相位，让人物自然圆润转弯！
+        walkPhaseRef.current = 0;
+        group.position.copy(points[0]);
+        const tangent = curve.getTangentAt(0);
+        yawRef.current = Math.atan2(tangent.x, tangent.z);
+        group.rotation.y = yawRef.current;
+      }
     }
-  }, [isWalking, walkWaypoints]);
+    wasWalkingRef.current = true;
+  }, [isWalking, walkWaypoints, walkRevision, pathPreviewGeometry]);
 
   useEffect(() => {
     const group = groupRef.current;
@@ -255,6 +294,22 @@ export default function Traveler() {
     }
     const elapsed = state.clock.elapsedTime;
     const safeDelta = Math.min(delta, 0.08);
+
+    // 1.65s 星尘改道指引路线流光淡出
+    if (pathPreviewRef.current && pathPreviewMatRef.current) {
+      if (pathPreviewAgeRef.current >= 0 && pathPreviewAgeRef.current < PATH_PREVIEW_LIFE) {
+        pathPreviewAgeRef.current += safeDelta;
+        const u = Math.min(1, pathPreviewAgeRef.current / PATH_PREVIEW_LIFE);
+        const visibleCount = Math.max(2, Math.floor(Math.min(1, u * 3.1) * PATH_PREVIEW_POINTS));
+        pathPreviewGeometry.setDrawRange(0, visibleCount);
+        const fade = u < 0.22 ? u / 0.22 : 1 - Math.pow((u - 0.22) / 0.78, 1.5);
+        pathPreviewRef.current.visible = fade > 0.01;
+        pathPreviewMatRef.current.opacity = Math.max(0, fade * 0.82);
+      } else {
+        pathPreviewRef.current.visible = false;
+      }
+    }
+
     const moving = isWalking && curveRef.current !== null;
 
     if (isWalking && curveRef.current === null) {
@@ -773,6 +828,26 @@ export default function Traveler() {
           </mesh>
         </group>
       </group>
+
+      <points
+        ref={pathPreviewRef}
+        geometry={pathPreviewGeometry}
+        frustumCulled={false}
+        visible={false}
+        renderOrder={7}
+      >
+        <pointsMaterial
+          ref={pathPreviewMatRef}
+          map={pinpointStarTex}
+          color="#FFE39C"
+          size={0.28}
+          transparent
+          opacity={0}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </points>
 
       <instancedMesh
         ref={footprintsRef}

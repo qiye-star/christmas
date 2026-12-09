@@ -103,16 +103,18 @@ describe('§3 运行时寻路状态', () => {
     expect(arrived.visitedLandmarks).toEqual(['observatory']);
   });
 
-  it('行走中再次点击地标只提示等待，不打断当前路径', () => {
+  it('行走中再次点击其他地标可丝滑实时改道，递增 walkRevision 并指向新目的地', () => {
     useIslandStore.getState().requestJourney('tree');
-    const originalPath = useIslandStore.getState().walkWaypoints;
+    const firstRev = useIslandStore.getState().walkRevision;
 
     useIslandStore.getState().requestJourney('cabin');
 
     const state = useIslandStore.getState();
-    expect(state.targetNodeId).toBe('tree');
-    expect(state.walkWaypoints).toBe(originalPath);
-    expect(state.navigationNotice).toContain('还在雪路上');
+    expect(state.isWalking).toBe(true);
+    expect(state.targetNodeId).toBe('cabin');
+    expect(state.walkRevision).toBe(firstRev + 1);
+    expect(state.walkWaypoints[state.walkWaypoints.length - 1]).toEqual(PATH_NODES.cabin.position);
+    expect(state.navigationNotice).toBeNull();
   });
 
   it('三层视角切换写入 cameraLayer、递增信号并收起地标特写', () => {

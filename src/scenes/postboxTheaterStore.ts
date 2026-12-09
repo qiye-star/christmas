@@ -65,6 +65,7 @@ interface PostboxTheaterState {
   secretUnsealed: boolean;
   stampedOpen: boolean;
   stampedSecret: boolean;
+  waxPullProgress: number; // 0..1 实时拖动拉扯 3D 蜡封张力
   mood: PostboxMood;
   replayToken: number;
   sealShatterToken: number;
@@ -81,6 +82,7 @@ interface PostboxTheaterState {
   resetForEnter: () => void;
   setStage: (stage: PostboxStage) => void;
   markIntroDone: () => void;
+  setWaxPullProgress: (progress: number) => void;
   setMood: (mood: PostboxMood) => void;
   triggerReplay: () => void;
   triggerSealShatter: (target: 'open' | 'secret') => void;
@@ -99,6 +101,7 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
   secretUnsealed: false,
   stampedOpen: false,
   stampedSecret: false,
+  waxPullProgress: 0,
   mood: 'neutral',
   replayToken: 0,
   sealShatterToken: 0,
@@ -116,6 +119,7 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
     set((s) => ({
       stage: 'intro',
       introDone: false,
+      waxPullProgress: 0,
       mood: 'neutral',
       replayToken: s.replayToken + 1,
     })),
@@ -123,6 +127,7 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
   setStage: (stage) =>
     set({
       stage,
+      waxPullProgress: 0,
       ...(stage !== 'reading_open' && stage !== 'reading_secret' ? { mood: 'neutral' } : {}),
     }),
 
@@ -135,6 +140,9 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
     }
   },
 
+  setWaxPullProgress: (progress) =>
+    set({ waxPullProgress: Math.max(0, Math.min(1, progress)) }),
+
   setMood: (mood) => set({ mood }),
 
   triggerReplay: () =>
@@ -143,6 +151,7 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
       introDone: false,
       openUnsealed: false,
       secretUnsealed: false,
+      waxPullProgress: 0,
       mood: 'neutral',
       replayToken: s.replayToken + 1,
     })),
@@ -151,6 +160,7 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
     set((s) => ({
       sealShatterToken: s.sealShatterToken + 1,
       sealShatterTarget: target,
+      waxPullProgress: 0,
       openUnsealed: target === 'open' ? true : s.openUnsealed,
       secretUnsealed: target === 'secret' ? true : s.secretUnsealed,
     })),

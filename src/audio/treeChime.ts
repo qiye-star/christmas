@@ -7,6 +7,8 @@
  * - 支持轻触树身触发单音星铃回响与静音安全中止。
  */
 
+import { isGlobalAudioMuted } from './globalAudio';
+
 interface AudioWindow extends Window {
   AudioContext?: typeof AudioContext;
   webkitAudioContext?: typeof AudioContext;
@@ -267,7 +269,7 @@ function scheduleSymphonyPadTone(
 /** 播放与三阶段生长编排同步的圣诞树竖琴琶音 + 真空屏息 + 交响低音共鸣 + 顶星铃音 + 散落星铃。 */
 export function playTreeGrowthSequenceSound(muted = false): void {
   stopTreeChime();
-  if (muted) {
+  if (muted || isGlobalAudioMuted()) {
     return;
   }
 
@@ -328,7 +330,7 @@ export function playTreeGrowthSequenceSound(muted = false): void {
 
 /** 轻触树身时播放的一串轻盈水晶星光和弦。 */
 export function playStarSparkleChime(muted = false): void {
-  if (muted) {
+  if (muted || isGlobalAudioMuted()) {
     return;
   }
 
@@ -353,7 +355,7 @@ export function playStarSparkleChime(muted = false): void {
 
 /** 放飞许愿孔明灯时的温暖上行五度和弦。 */
 export function playLanternReleaseChime(muted = false): void {
-  if (muted) return;
+  if (muted || isGlobalAudioMuted()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
   resumeContextSafely(ctx);
@@ -369,7 +371,7 @@ export function playLanternReleaseChime(muted = false): void {
 
 /** 长按蓄力时的轻柔晶莹上行共鸣音。 */
 export function playChargeBuildChime(muted = false): void {
-  if (muted) return;
+  if (muted || isGlobalAudioMuted()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
   resumeContextSafely(ctx);
@@ -385,7 +387,7 @@ export function playChargeBuildChime(muted = false): void {
 
 /** 长按松手触发许愿烟花与 6 颗流星雨时的璀璨星瀑和弦。 */
 export function playFireworkBurstChime(muted = false): void {
-  if (muted) return;
+  if (muted || isGlobalAudioMuted()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
   resumeContextSafely(ctx);

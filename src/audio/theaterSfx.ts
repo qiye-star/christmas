@@ -9,6 +9,8 @@
  * - 暖光木屋双曲八音盒柔和旋律循环（冬日八音盒 / 零点以后）
  */
 
+import { isGlobalAudioMuted } from './globalAudio';
+
 interface AudioWindow extends Window {
   AudioContext?: typeof AudioContext;
   webkitAudioContext?: typeof AudioContext;
@@ -19,7 +21,7 @@ let musicBoxTimer: number | null = null;
 let musicBoxStep = 0;
 
 function getCtx(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined' || isGlobalAudioMuted()) return null;
   if (sfxCtx && sfxCtx.state !== 'closed') return sfxCtx;
   try {
     const Ctor = (window as AudioWindow).AudioContext ?? (window as AudioWindow).webkitAudioContext;
@@ -125,20 +127,19 @@ export function playCouponStampSfx(): void {
   }
 }
 
-/** 蜡封蓄力龟裂 → 3D 爆裂星散冲击 → 信封盖缓掀与信笺跃出音效（精确对齐 2.1s 时间轴）。 */
+/** 拖动拉满瞬间触发：短促终段裂响（0–0.12s）→ 3D 爆裂低频冲击（0.14s）→ 信封盖缓掀竖琴上行（0.62s）。 */
 export function playWaxSealCrackSfx(): void {
   const ctx = getCtx();
   if (!ctx) return;
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.01;
-    // Beat 1（0.0–0.56s）：蛛网金纹加速龟裂 + 蓄力上行高频晶响
-    [0.0, 0.14, 0.27, 0.39, 0.49, 0.56].forEach((offset, idx) => {
-      playBellTone(ctx, now + offset, 260 + idx * 115, 0.05 + idx * 0.009, 0.09, 'triangle');
-    });
+    // 终段极限裂响
+    playBellTone(ctx, now, 620, 0.065, 0.08, 'triangle');
+    playBellTone(ctx, now + 0.07, 860, 0.075, 0.08, 'triangle');
 
-    // Beat 2（0.62s）：蜡封瞬间 3D 爆裂低频冲击 + 晶碎星爆
-    const boomAt = now + 0.62;
+    // 0.14s：蜡封 16 块 3D 爆裂低频冲击 + 晶碎星爆
+    const boomAt = now + 0.14;
     const dur = 0.42;
     const len = Math.floor(ctx.sampleRate * dur);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
@@ -160,15 +161,14 @@ export function playWaxSealCrackSfx(): void {
     nGain.connect(ctx.destination);
     noise.start(boomAt);
 
-    // 爆裂低音沉震 + 璀璨星屑四溅和弦
     playBellTone(ctx, boomAt, 130, 0.18, 0.28, 'sine');
     [783.99, 1046.5, 1318.51, 1567.98, 2093.0].forEach((freq, i) => {
       playBellTone(ctx, boomAt + 0.02 + i * 0.045, freq, 0.08, 0.95, 'sine');
     });
 
-    // Beat 3（1.26–1.90s）：信封盖优雅掀开、高定信笺跃出时的温暖竖琴上行
+    // 0.65–1.25s：信封盖优雅掀开、高定信笺跃出时的温暖竖琴上行
     [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, i) => {
-      playBellTone(ctx, now + 1.28 + i * 0.11, freq, 0.072, 1.35, 'sine');
+      playBellTone(ctx, now + 0.65 + i * 0.11, freq, 0.072, 1.35, 'sine');
     });
   } catch {
     // 静默降级

@@ -61,8 +61,8 @@ export default function TheaterShell({
     >
       {backgroundLayer}
 
-      {/* 顶部极简透明悬浮栏 */}
-      <header className="relative z-20 flex shrink-0 items-center justify-between gap-2 px-4 pb-2 pt-[max(0.95rem,env(safe-area-inset-top))]">
+      {/* 顶部极简透明悬浮栏（右侧预留全局声音按钮安全距） */}
+      <header className="relative z-20 flex shrink-0 items-center justify-between gap-2 pb-2 pl-4 pr-[4.25rem] pt-[max(0.95rem,env(safe-area-inset-top))]">
         <button
           type="button"
           onClick={handleExit}

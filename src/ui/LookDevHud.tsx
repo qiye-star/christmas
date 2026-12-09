@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { giftConfig } from '../config/giftConfig';
-import { LANDMARK_META, LANDMARK_ORDER } from '../config/landmarkMeta';
+import { LANDMARK_META } from '../config/landmarkMeta';
 import type { LandmarkId } from '../scene/navigation/pathGraph';
 import { unlockTreeAudio } from '../audio/treeChime';
 import { hubRuntime, triggerSnowSweep } from '../scene/hubRuntime';
@@ -57,10 +57,8 @@ export default function LookDevHud() {
   const setCameraLayer = useIslandStore((state) => state.setCameraLayer);
   const bridgeRotated = useIslandStore((state) => state.bridgeRotated);
   const toggleBridgeRotated = useIslandStore((state) => state.toggleBridgeRotated);
-  const requestJourney = useIslandStore((state) => state.requestJourney);
   const isWalking = useIslandStore((state) => state.isWalking);
   const targetNodeId = useIslandStore((state) => state.targetNodeId);
-  const focusedLandmark = useIslandStore((state) => state.focusedLandmark);
   const navigationNotice = useIslandStore((state) => state.navigationNotice);
   const dismissNavigationNotice = useIslandStore((state) => state.dismissNavigationNotice);
   const travelerQuip = useIslandStore((state) => state.travelerQuip);
@@ -73,8 +71,9 @@ export default function LookDevHud() {
   const currentNodeId = useIslandStore((state) => state.currentNodeId);
   const activeTreeQuote = useIslandStore((state) => state.activeTreeQuote);
   const clearTreeQuote = useIslandStore((state) => state.clearTreeQuote);
+  const pureViewMode = useIslandStore((state) => state.pureViewMode);
+  const setPureViewMode = useIslandStore((state) => state.setPureViewMode);
 
-  const [dockCollapsed, setDockCollapsed] = useState(false);
   const [snowSweeping, setSnowSweeping] = useState(false);
   const wasWalkingToLandmarkRef = useRef<LandmarkId | null>(null);
 
@@ -303,196 +302,142 @@ export default function LookDevHud() {
           ) : null}
         </AnimatePresence>
 
-        {/* 底部统一极简控制台 / 一键折叠纯净模式 */}
+        {/* 底部极简单排悬浮微条 / 一键折叠纯净观赏模式（7 大地标已升级为 3D 空间精致悬浮铭牌！） */}
         <AnimatePresence mode="wait">
-          {dockCollapsed ? (
+          {pureViewMode ? (
             <motion.button
               key="dock-expand-pill"
               type="button"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 12 }}
-              onClick={() => setDockCollapsed(false)}
+              onClick={() => setPureViewMode(false)}
               aria-label="展开底部控制台"
               className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#090F20]/65 px-3.5 py-1.5 text-[0.68rem] text-slate-200 shadow-[0_10px_28px_rgba(0,0,0,0.4)] backdrop-blur-xl transition hover:bg-[#090F20]/85 active:scale-95"
             >
               <ChevronUp className="h-3.5 w-3.5 text-auroraPrimary" />
-              <span>控制栏</span>
-              <span className="text-[0.62rem] text-amber-200/85">{visitedLandmarks.length}/7</span>
+              <span>显示控制栏</span>
+              <span className="text-[0.62rem] text-amber-200/85">✦ {visitedLandmarks.length}/7</span>
             </motion.button>
           ) : (
             <motion.nav
               key="unified-bottom-dock"
+              aria-label="果冻星岛快捷控制栏"
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 16 }}
               transition={{ duration: 0.22 }}
-              className="pointer-events-auto w-full max-w-md rounded-[1.45rem] border border-white/12 bg-[#090F20]/74 p-1.5 shadow-[0_16px_46px_rgba(0,0,0,0.46)] backdrop-blur-2xl"
+              className="pointer-events-auto flex w-full max-w-[410px] items-center justify-between gap-1 rounded-full border border-white/14 bg-[#090F20]/74 px-2 py-1.5 shadow-[0_16px_46px_rgba(0,0,0,0.48)] backdrop-blur-2xl"
             >
-              {/* 上排：极简快捷微条（模式 / 视角 / 天象 / 星桥 / 扫雪 / 折叠） */}
-              <div className="flex items-center justify-between gap-1 px-0.5 pb-1.5">
-                <button
-                  type="button"
-                  onClick={toggleAtmosphereMode}
-                  title="切换平安夜 / 跨年零点"
-                  className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-[0.64rem] font-medium transition active:scale-95 ${
-                    atmosphereMode === 'christmas'
-                      ? 'border-auroraPrimary/35 bg-auroraPrimary/14 text-[#C2FFE9]'
-                      : 'border-[#FF8EC7]/40 bg-[#FF8EC7]/16 text-[#FFD9EC]'
-                  }`}
-                >
-                  <span aria-hidden="true">{atmosphereMode === 'christmas' ? '🎄' : '🎆'}</span>
-                  <span>{atmosphereMode === 'christmas' ? '平安夜' : '跨年'}</span>
-                </button>
+              <button
+                type="button"
+                onClick={toggleAtmosphereMode}
+                title="切换平安夜 / 跨年零点"
+                className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2 text-[0.64rem] font-medium transition active:scale-95 ${
+                  atmosphereMode === 'christmas'
+                    ? 'border-auroraPrimary/35 bg-auroraPrimary/14 text-[#C2FFE9]'
+                    : 'border-[#FF8EC7]/40 bg-[#FF8EC7]/16 text-[#FFD9EC]'
+                }`}
+              >
+                <span aria-hidden="true">{atmosphereMode === 'christmas' ? '🎄' : '🎆'}</span>
+                <span>{atmosphereMode === 'christmas' ? '平安夜' : '跨年'}</span>
+              </button>
 
-                <div className="flex items-center rounded-full border border-white/10 bg-black/28 p-0.5">
-                  {CAMERA_LAYER_OPTIONS.map((option) => {
-                    const active = cameraLayer === option.id;
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => setCameraLayer(option.id)}
-                        aria-pressed={active}
-                        className={`rounded-full px-2 py-0.5 text-[0.63rem] font-medium transition ${
-                          active
-                            ? 'bg-white/16 text-white shadow-[0_0_10px_rgba(120,255,220,0.2)]'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {option.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={cycleWeatherMode}
-                    title={`天象：${weatherMeta.title}`}
-                    aria-label={`切换天象：${weatherMeta.title}`}
-                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full border text-xs transition active:scale-95 ${
-                      weatherMeta.active
-                        ? 'border-auroraPrimary/45 bg-auroraPrimary/18 shadow-[0_0_12px_rgba(79,255,176,0.28)]'
-                        : 'border-white/10 bg-white/[0.04] hover:bg-white/10'
-                    }`}
-                  >
-                    {weatherMeta.emoji}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={toggleBridgeRotated}
-                    aria-pressed={bridgeRotated}
-                    title={bridgeRotated ? '星桥已接通' : '旋转星桥'}
-                    aria-label={bridgeRotated ? '断开星桥' : '接通星桥'}
-                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition active:scale-95 ${
-                      bridgeRotated
-                        ? 'border-amber-200/45 bg-amber-200/18 text-amber-100'
-                        : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    {bridgeRotated ? (
-                      <Link2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <Unlink className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleSweepSnow}
-                    title="拂去积雪"
-                    aria-label="拂去积雪"
-                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-sky-200 transition hover:bg-white/10 active:scale-95 ${
-                      snowSweeping ? 'animate-spin border-sky-300/50 bg-sky-300/20' : ''
-                    }`}
-                  >
-                    <Snowflake className="h-3.5 w-3.5" />
-                  </button>
-
-                  {hiddenBottleFound ? (
-                    <button
-                      type="button"
-                      onClick={discoverHiddenBottle}
-                      title="查看海底漂流瓶"
-                      aria-label="查看海底漂流瓶"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-amber-200/40 bg-amber-200/15 text-xs transition hover:bg-amber-200/25 active:scale-95"
-                    >
-                      🍾
-                    </button>
-                  ) : null}
-
-                  <button
-                    type="button"
-                    onClick={() => setDockCollapsed(true)}
-                    title="收起控制栏进入纯净视角"
-                    aria-label="收起控制栏"
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-slate-400 transition hover:bg-white/10 hover:text-white active:scale-95"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* 下排：7 大地标极简胶囊（无多余说明文字） */}
-              <div className="lookdev-nav grid grid-cols-7 gap-1">
-                {LANDMARK_ORDER.map((id) => {
-                  const meta = LANDMARK_META[id];
-                  const visited = visitedLandmarks.includes(id);
-                  const focused = focusedLandmark === id;
-                  const heading = isWalking && targetNodeId === id;
-
+              <div className="flex items-center rounded-full border border-white/10 bg-black/28 p-0.5">
+                {CAMERA_LAYER_OPTIONS.map((option) => {
+                  const active = cameraLayer === option.id;
                   return (
                     <button
-                      key={id}
+                      key={option.id}
                       type="button"
-                      onClick={() => {
-                        if (id === 'tree') {
-                          unlockTreeAudio();
-                        }
-                        requestJourney(id);
-                      }}
-                      aria-label={`前往${meta.name}`}
-                      className={`relative flex flex-col items-center gap-0.5 rounded-xl border px-1 py-1.5 transition active:scale-95 ${
-                        focused
-                          ? 'ring-1 ring-inset'
-                          : 'border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.08]'
+                      onClick={() => setCameraLayer(option.id)}
+                      aria-pressed={active}
+                      className={`rounded-full px-2 py-0.5 text-[0.63rem] font-medium transition ${
+                        active
+                          ? 'bg-white/16 text-white shadow-[0_0_10px_rgba(120,255,220,0.2)]'
+                          : 'text-slate-400 hover:text-slate-200'
                       }`}
-                      style={
-                        focused
-                          ? {
-                              borderColor: `${meta.accent}88`,
-                              backgroundColor: `${meta.accent}1E`,
-                              boxShadow: `inset 0 0 0 1px ${meta.accent}44`,
-                            }
-                          : undefined
-                      }
                     >
-                      <span className="text-[0.95rem] leading-none">{meta.emoji}</span>
-                      <span
-                        className={`text-[0.58rem] leading-tight ${
-                          focused ? 'text-white' : 'text-slate-300/90'
-                        }`}
-                      >
-                        {meta.shortName}
-                      </span>
-                      {heading ? (
-                        <span className="absolute right-1 top-1 h-1.5 w-1.5 animate-ping rounded-full bg-auroraPrimary" />
-                      ) : null}
-                      {visited ? (
-                        <span
-                          className="absolute left-1 top-1 h-1 w-1 rounded-full"
-                          style={{
-                            backgroundColor: meta.accent,
-                            boxShadow: `0 0 5px ${meta.accent}`,
-                          }}
-                        />
-                      ) : null}
+                      {option.label}
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="flex items-center gap-1">
+                <span
+                  title={`已探索 ${visitedLandmarks.length}/7 处星境地标`}
+                  className="hidden items-center gap-0.5 rounded-full border border-amber-200/20 bg-amber-200/10 px-1.5 py-0.5 font-mono text-[0.58rem] text-amber-100/90 sm:inline-flex"
+                >
+                  ✦{visitedLandmarks.length}/7
+                </span>
+
+                <button
+                  type="button"
+                  onClick={cycleWeatherMode}
+                  title={`天象：${weatherMeta.title}`}
+                  aria-label={`切换天象：${weatherMeta.title}`}
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full border text-xs transition active:scale-95 ${
+                    weatherMeta.active
+                      ? 'border-auroraPrimary/45 bg-auroraPrimary/18 shadow-[0_0_12px_rgba(79,255,176,0.28)]'
+                      : 'border-white/10 bg-white/[0.04] hover:bg-white/10'
+                  }`}
+                >
+                  {weatherMeta.emoji}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleBridgeRotated}
+                  aria-pressed={bridgeRotated}
+                  title={bridgeRotated ? '星桥已接通' : '旋转星桥'}
+                  aria-label={bridgeRotated ? '断开星桥' : '接通星桥'}
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition active:scale-95 ${
+                    bridgeRotated
+                      ? 'border-amber-200/45 bg-amber-200/18 text-amber-100'
+                      : 'border-white/10 bg-white/[0.04] text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  {bridgeRotated ? (
+                    <Link2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Unlink className="h-3.5 w-3.5" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSweepSnow}
+                  title="拂去积雪"
+                  aria-label="拂去积雪"
+                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-sky-200 transition hover:bg-white/10 active:scale-95 ${
+                    snowSweeping ? 'animate-spin border-sky-300/50 bg-sky-300/20' : ''
+                  }`}
+                >
+                  <Snowflake className="h-3.5 w-3.5" />
+                </button>
+
+                {hiddenBottleFound ? (
+                  <button
+                    type="button"
+                    onClick={discoverHiddenBottle}
+                    title="查看海底漂流瓶"
+                    aria-label="查看海底漂流瓶"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-amber-200/40 bg-amber-200/15 text-xs transition hover:bg-amber-200/25 active:scale-95"
+                  >
+                    🍾
+                  </button>
+                ) : null}
+
+                <button
+                  type="button"
+                  onClick={() => setPureViewMode(true)}
+                  title="收起控制栏与悬浮铭牌进入纯净视角"
+                  aria-label="收起控制栏"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-slate-400 transition hover:bg-white/10 hover:text-white active:scale-95"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
               </div>
             </motion.nav>
           )}
