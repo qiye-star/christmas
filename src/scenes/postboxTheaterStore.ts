@@ -67,6 +67,8 @@ interface PostboxTheaterState {
   replayToken: number;
   sealShatterToken: number;
   sealShatterTarget: 'open' | 'secret';
+  letterJumpToken: number;
+  letterJumpTarget: 'open' | 'secret';
   chainShatterToken: number;
   paperPlaneToken: number;
   replyDeliverToken: number;
@@ -79,6 +81,7 @@ interface PostboxTheaterState {
   setMood: (mood: PostboxMood) => void;
   triggerReplay: () => void;
   triggerSealShatter: (target: 'open' | 'secret') => void;
+  triggerLetterJump: (target: 'open' | 'secret') => void;
   triggerChainShatter: () => void;
   triggerStampAndPlane: (target: 'open' | 'secret') => void;
   deliverReply: (text: string) => PostboxReply;
@@ -96,6 +99,8 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
   replayToken: 0,
   sealShatterToken: 0,
   sealShatterTarget: 'open',
+  letterJumpToken: 0,
+  letterJumpTarget: 'open',
   chainShatterToken: 0,
   paperPlaneToken: 0,
   replyDeliverToken: 0,
@@ -146,9 +151,17 @@ export const usePostboxTheaterStore = create<PostboxTheaterState>((set, get) => 
     set((s) => ({
       sealShatterToken: s.sealShatterToken + 1,
       sealShatterTarget: target,
+      letterJumpToken: s.letterJumpToken + 1,
+      letterJumpTarget: target,
       openUnsealed: target === 'open' ? true : s.openUnsealed,
       secretUnsealed: target === 'secret' ? true : s.secretUnsealed,
       sliceProgress: 1,
+    })),
+
+  triggerLetterJump: (target) =>
+    set((s) => ({
+      letterJumpToken: s.letterJumpToken + 1,
+      letterJumpTarget: target,
     })),
 
   triggerChainShatter: () =>
