@@ -132,10 +132,87 @@ export function playWaxSealCrackSfx(): void {
   wakeCtx(ctx);
   try {
     const now = ctx.currentTime + 0.01;
-    playBellTone(ctx, now, 260, 0.09, 0.09, 'triangle');
-    playBellTone(ctx, now + 0.06, 587.33, 0.08, 0.85, 'sine');
-    playBellTone(ctx, now + 0.15, 880, 0.085, 1.05, 'sine');
-    playBellTone(ctx, now + 0.25, 1174.66, 0.07, 1.2, 'sine');
+    playBellTone(ctx, now, 240, 0.12, 0.09, 'triangle');
+    playBellTone(ctx, now + 0.04, 380, 0.08, 0.11, 'triangle');
+    playBellTone(ctx, now + 0.08, 587.33, 0.09, 0.9, 'sine');
+    playBellTone(ctx, now + 0.16, 880, 0.095, 1.15, 'sine');
+    playBellTone(ctx, now + 0.26, 1174.66, 0.08, 1.35, 'sine');
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 邮筒开场飞信星光和弦。 */
+export function playPostboxIntroSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.02;
+    [523.25, 659.25, 783.99, 1046.5, 1318.51].forEach((freq, i) => {
+      playBellTone(ctx, now + 0.45 + i * 0.16, freq, 0.065, 1.25, 'sine');
+    });
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 指尖沿封口金线划开时的清脆微晶火花音（音高随进度递增）。 */
+export function playEnvelopeSliceTickSfx(progress: number): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const freq = 640 + Math.max(0, Math.min(1, progress)) * 780;
+    playBellTone(ctx, ctx.currentTime + 0.005, freq, 0.036, 0.14, 'triangle');
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 午夜蓝信封星尘锁链绷断爆裂星海音效。 */
+export function playChainBreakSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    playBellTone(ctx, now, 190, 0.13, 0.14, 'sawtooth');
+    [783.99, 1046.5, 1318.51, 1567.98, 2093.0].forEach((freq, i) => {
+      playBellTone(ctx, now + 0.05 + i * 0.055, freq, 0.085, 1.25, 'sine');
+    });
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 盖下「已签收邮戳」重章落地 + 纸飞机起飞星瀑音。 */
+export function playStampReceiptAndPlaneSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    playBellTone(ctx, now, 145, 0.16, 0.14, 'triangle');
+    playBellTone(ctx, now + 0.06, 290, 0.08, 0.12, 'triangle');
+    [523.25, 659.25, 783.99, 987.77, 1318.51, 1567.98].forEach((freq, i) => {
+      playBellTone(ctx, now + 0.22 + i * 0.08, freq, 0.075, 1.4, 'sine');
+    });
+  } catch {
+    // 静默降级
+  }
+}
+
+/** 回信飞入 3D 邮筒投信口叮咚落箱音。 */
+export function playReplyDropSfx(): void {
+  const ctx = getCtx();
+  if (!ctx) return;
+  wakeCtx(ctx);
+  try {
+    const now = ctx.currentTime + 0.01;
+    playBellTone(ctx, now, 659.25, 0.07, 0.6, 'sine');
+    playBellTone(ctx, now + 0.42, 880, 0.1, 0.9, 'sine');
+    playBellTone(ctx, now + 0.56, 1318.51, 0.1, 1.35, 'sine');
   } catch {
     // 静默降级
   }

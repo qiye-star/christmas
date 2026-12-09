@@ -53,16 +53,16 @@ export default function App() {
       </AnimatePresence>
 
       <AnimatePresence mode="wait">
-        {activeScene === 'tree' ? (
+        {activeScene === 'tree' || activeScene === 'postbox' ? (
           <motion.div
-            key="fullscreen-christmas-tree-scene"
+            key={`fullscreen-webgl-theater-${activeScene}`}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
             className="pointer-events-none fixed inset-0 z-40"
           >
-            <ChristmasTreeScene />
+            {activeScene === 'tree' ? <ChristmasTreeScene /> : <PostboxScene />}
           </motion.div>
         ) : activeScene ? (
           <motion.div
@@ -77,7 +77,6 @@ export default function App() {
             {activeScene === 'gacha' ? <GachaScene /> : null}
             {activeScene === 'lake' ? <LakeScene /> : null}
             {activeScene === 'pet' ? <PetScene /> : null}
-            {activeScene === 'postbox' ? <PostboxScene /> : null}
             {activeScene === 'observatory' ? <ObservatoryScene /> : null}
           </motion.div>
         ) : null}
