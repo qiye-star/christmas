@@ -44,3 +44,14 @@
   验收：`npx tsc --noEmit`、`npm test`、`npm run build` 全绿；在 `390×844` 与 `768×1024` 视口实测全链路零 Console 报错且模拟 `webglcontextlost` 时降级入口可用。
 - [!] T-11 注入真实个人素材并完成上线前终验（阻塞于 [Q-001](../questions.md#q-001)） · [2026-12-05-starlight-jelly-island-design.md §5](../specs/2026-12-05-starlight-jelly-island-design.md#5-单文件个性化配置与状态存储契约) · 1h
   验收：用户确认或替换 `src/config/giftConfig.ts` 中的昵称、喜好标签、合照、语音与密信暗号并重渲染 Remotion 短片后，移动端完整走查一遍确认无误。
+
+## 第三阶段：水晶球序幕、触控回归修复与压轴祝词（2026-12-11）
+
+- [ ] T-18 下载 CC-BY/MIT 水晶球资产并实现序幕状态机与球外赏球 · [2026-12-05-starlight-jelly-island-design.md §8](../specs/2026-12-05-starlight-jelly-island-design.md#8-水晶球序幕与穿球入境过渡契约) · 2h
+  验收：`public/globe/` 含 4 项资产且页脚可见 MMKH (CC-BY) 与 Anderson Mancini (MIT) 署名；首页出现原版水晶球（玻璃折射虹彩 + 球内雪景 + 自动缓旋），`?v=gacha3d` 直达时不出现序幕；`npx tsc --noEmit` 零报错。
+- [ ] T-19 实现「穿球入境」三段式过渡并无缝交棒主岛开场 · [2026-12-05-starlight-jelly-island-design.md §8](../specs/2026-12-05-starlight-jelly-island-design.md#8-水晶球序幕与穿球入境过渡契约) · 2h
+  验收：点击水晶球依次演绎 1.8s 破玻璃俯冲（FOV 65→95）→ 1.7s 球内烟花与花体祝福 → 1.25s 星门穿越暖金白纱 → 主岛 2.0s 高空俯冲，全程零 Console 报错、无黑屏/白屏断帧；首次点击同时解锁移动端 BGM。
+- [ ] T-20 修复手机端剧场返岛拖拽锁死与偶发整屏白闪 · [2026-12-05-starlight-jelly-island-design.md §9](../specs/2026-12-05-starlight-jelly-island-design.md#9-触控回归与闪屏治理契约) · 2h
+  验收：`390×844` 实机进圣诞树剧场后点「返回果冻星岛」，立即可单指拖拽旋转主岛（连续 3 次往返均通过）；粒子近相机淡出生效，剧场切换幕为深色星纱，连续切换 10 次无整屏白闪。
+- [ ] T-21 圣诞树粒子瀑布阶段树后星尘挥毫书写 Merry Christmas · [2026-12-05-starlight-jelly-island-design.md §10](../specs/2026-12-05-starlight-jelly-island-design.md#10-圣诞树merry-christmas花体书写契约) · 2h
+  验收：圣诞树剧场 5.6–7.4s 树后可见花体字从左至右书写显影并带金色笔锋光斑，7.4s 后扫金定格且副标含动态收件人字段；切换 3 套主题字色跟随，星海绽放时淡出；`npm run build` 通过。

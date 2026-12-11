@@ -30,6 +30,8 @@ import ChristmasTreeStage3D from '../scenes/ChristmasTreeStage3D';
 import PostboxStage3D from '../scenes/PostboxStage3D';
 import GachaStage3D from '../scenes/GachaStage3D';
 import LakeStage3D from '../scenes/LakeStage3D';
+import PrologueStage3D from '../scenes/PrologueStage3D';
+import { usePrologueStore } from '../scenes/prologueStore';
 import { TREE_THEMES, useTreeTheaterStore } from '../scenes/treeTheaterStore';
 
 let cachedWebGLSupport: boolean | null = null;
@@ -512,21 +514,30 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
   const isGachaTheater = activeScene === 'gacha';
   const isLakeTheater = activeScene === 'lake';
   const isWebGLTheater = isTreeTheater || isPostboxTheater || isGachaTheater || isLakeTheater;
-  const canvasDormant = activeScene !== null && !isWebGLTheater;
+
+  // 🎄 圣诞水晶球序幕（参考 ektogamat/christmas-threejs）：正常访问首页先进入序幕，
+  // ?v=xxx 直达剧场时自动跳过；done 后交棒主岛高空俯冲开场
+  const prologuePhase = usePrologueStore((s) => s.phase);
+  const prologueSkipped = usePrologueStore((s) => s.skipped);
+  const prologueActive = !prologueSkipped && prologuePhase !== 'done';
+
+  const canvasDormant = (activeScene !== null && !isWebGLTheater) || prologueActive;
   const treeThemeId = useTreeTheaterStore((s) => s.themeId);
   const treeBg = TREE_THEMES[treeThemeId].bgColor;
-  const stageBg = isTreeTheater
-    ? treeBg
-    : isPostboxTheater
-      ? '#070917'
-      : isGachaTheater
-        ? '#120A22'
-        : isLakeTheater
-          ? '#040A1A'
-          : '#060814';
+  const stageBg = prologueActive
+    ? '#014259'
+    : isTreeTheater
+      ? treeBg
+      : isPostboxTheater
+        ? '#070917'
+        : isGachaTheater
+          ? '#120A22'
+          : isLakeTheater
+            ? '#040A1A'
+            : '#060814';
 
-  // 立即同步休眠标记：切入任意全屏剧场时主岛常驻显存并暂停逐帧更新，返回果冻星岛 <1ms 零卡顿！
-  hubRuntime.paused = activeScene !== null;
+  // 立即同步休眠标记：序幕/剧场期间主岛常驻显存并暂停逐帧更新，返回果冻星岛 <1ms 零卡顿！
+  hubRuntime.paused = activeScene !== null || prologueActive;
 
   return (
     <CanvasErrorBoundary onError={handleFatal}>
@@ -557,8 +568,8 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
 
         <ProceduralEnvironment />
 
-        {/* 主岛常驻群组：切入任意 3D 剧场时仅隐藏与暂停，绝不卸载几何体与重编译 Shader */}
-        <group visible={!isWebGLTheater}>
+        {/* 主岛常驻群组：序幕/剧场期间仅隐藏与暂停，绝不卸载几何体与重编译 Shader */}
+        <group visible={!isWebGLTheater && !prologueActive}>
           <SceneLights />
           <AuroraSky />
           <WeatherEffects />
@@ -573,8 +584,9 @@ export default function WinterIslandCanvas({ onFatal }: { onFatal: () => void })
           <SnowParticles />
         </group>
 
-        <CameraRig paused={activeScene !== null} />
+        <CameraRig paused={activeScene !== null || prologueActive} />
 
+        {prologueActive ? <PrologueStage3D isMobile={window.innerWidth < 768} /> : null}
         {isTreeTheater ? <ChristmasTreeStage3D /> : null}
         {isPostboxTheater ? <PostboxStage3D /> : null}
         {isGachaTheater ? <GachaStage3D /> : null}

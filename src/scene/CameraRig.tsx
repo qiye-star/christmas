@@ -223,6 +223,9 @@ export default function CameraRig({ paused = false }: { paused?: boolean }) {
       }
     } else if (wasPaused && !paused) {
       // 返回主岛：从圣诞树近景优雅回撤至全景，零跳跃零卡顿
+      // 关键修复：剧场 OrbitControls dispose 会清空 touchAction，手机端必须显式恢复，
+      // 否则浏览器接管滑动并派发 pointercancel，主岛拖拽永久锁死！
+      gl.domElement.style.touchAction = 'none';
       if (camera instanceof THREE.PerspectiveCamera) {
         camera.fov = isPortrait ? 56 : 46;
         camera.updateProjectionMatrix();
@@ -347,7 +350,8 @@ export default function CameraRig({ paused = false }: { paused?: boolean }) {
         capture: true,
       });
     };
-  }, [gl, cancelIntro]);
+    // paused 必须入依赖：否则闭包永远持有旧值，返岛回撤期间首次触摸无法中断运镜交还控制权
+  }, [gl, paused, cancelIntro]);
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -404,8 +408,16 @@ export default function CameraRig({ paused = false }: { paused?: boolean }) {
       camera.lookAt(controls.target);
       if (p >= 1) {
         pullbackRef.current.active = false;
-        controls.enabled = true;
-        controls.update();
+        // 加固：显式锁定 touchAction 并推迟一帧交还控制权，确保树剧场
+        // OrbitControls dispose 的副作用已完全消散，手机端首次触摸即刻丝滑拖拽
+        gl.domElement.style.touchAction = 'none';
+        requestAnimationFrame(() => {
+          const c = controlsRef.current;
+          if (c) {
+            c.enabled = true;
+            c.update();
+          }
+        });
       }
       return;
     }
@@ -495,6 +507,10 @@ export default function CameraRig({ paused = false }: { paused?: boolean }) {
 
     if (!controls.enabled) {
       controls.enabled = true;
+    }
+    // 防御性兼顾：任何外部控制器 dispose 后 touchAction 被清空都能在下一帧自愈
+    if (gl.domElement.style.touchAction !== 'none') {
+      gl.domElement.style.touchAction = 'none';
     }
     controls.minDistance = MIN_DISTANCE;
     controls.maxDistance = MAX_DISTANCE;

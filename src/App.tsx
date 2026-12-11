@@ -9,6 +9,8 @@ import LakeScene from './scenes/LakeScene';
 import ObservatoryScene from './scenes/ObservatoryScene';
 import PetScene from './scenes/PetScene';
 import PostboxScene from './scenes/PostboxScene';
+import PrologueOverlay from './scenes/PrologueOverlay';
+import { usePrologueStore } from './scenes/prologueStore';
 import { useGachaTheaterStore } from './scenes/gachaTheaterStore';
 import { usePostboxTheaterStore } from './scenes/postboxTheaterStore';
 import LookDevHud from './ui/LookDevHud';
@@ -37,7 +39,7 @@ export default function App() {
       useGachaTheaterStore.getState().hydrateFromDatabase(data.gacha);
     });
 
-    // 支持直达预览参数（如 ?v=lake3d / ?v=gacha3d / ?v=postbox3d / ?v=tree3d）
+    // 支持直达预览参数（如 ?v=lake3d / ?v=gacha3d / ?v=postbox3d / ?v=tree3d），同时跳过水晶球序幕
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const v = (params.get('v') ?? '').toLowerCase();
@@ -48,6 +50,7 @@ export default function App() {
         lake3d: 'lake',
       };
       if (map[v]) {
+        usePrologueStore.getState().skip();
         useIslandStore.getState().markIntroDone();
         useIslandStore.getState().enterScene(map[v]);
       }
@@ -68,6 +71,8 @@ export default function App() {
         <WinterIslandCanvas onFatal={handleFatal} />
       </div>
 
+      <PrologueOverlay />
+
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_48%,transparent_50%,rgba(4,7,16,0.52)_100%)]"
@@ -85,7 +90,7 @@ export default function App() {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.24, ease: 'easeInOut' }}
-            className="pointer-events-none fixed inset-0 z-30 bg-[radial-gradient(circle_at_50%_45%,rgba(255,155,212,0.34),rgba(255,226,150,0.18)_38%,rgba(9,3,17,0.92)_100%)] backdrop-blur-[2px]"
+            className="pointer-events-none fixed inset-0 z-30 bg-[radial-gradient(circle_at_50%_45%,rgba(20,26,52,0.28),rgba(10,14,32,0.6)_55%,rgba(6,8,20,0.9)_100%)] backdrop-blur-[2px]"
           />
         ) : null}
       </AnimatePresence>

@@ -14,10 +14,12 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
+import { Billboard, OrbitControls, Text } from '@react-three/drei';
 import type { ElementRef } from 'react';
 import * as THREE from 'three';
 import { playStarSparkleChime } from '../audio/treeChime';
+import { applyNearCameraFade } from '../scene/environment/nearCameraFade';
+import { useProfileNamesStore } from '../state/useProfileNamesStore';
 import PolarSkyDome from './PolarSkyDome';
 import TreeBackdropWorld from './TreeBackdropWorld';
 import {
@@ -29,6 +31,170 @@ import {
   createPinpointStarTexture,
 } from './treeTextures';
 import { LIGHT_MODE_ORDER, TREE_THEMES, useTreeTheaterStore } from './treeTheaterStore';
+
+/* ------------------------------------------------------------------ */
+/* 树后「Merry Christmas」星尘挥毫书写（PHASE3 粒子瀑布成型压轴，§10）    */
+/* ------------------------------------------------------------------ */
+
+const SCRIPT_FONT_URL = '/globe/DancingScript-VariableFont_wght.ttf';
+const WRITE_START = 5.6;
+const WRITE_END = 7.4;
+const SWEEP_END = 8.2;
+
+function MerryChristmasBackdrop({
+  elapsedRef,
+  themeId,
+  scatterRef,
+}: {
+  elapsedRef: React.MutableRefObject<number>;
+  themeId: keyof typeof TREE_THEMES;
+  scatterRef: React.MutableRefObject<number>;
+}) {
+  const { size } = useThree();
+  const recipientName = useProfileNamesStore((s) => s.recipientName);
+  const mainTextRef = useRef<THREE.Object3D & { fillOpacity?: number; clipRect?: [number, number, number, number]; sync?: (cb?: () => void) => void }>(null);
+  const subTextRef = useRef<THREE.Object3D & { fillOpacity?: number; sync?: (cb?: () => void) => void }>(null);
+  const penRef = useRef<THREE.Sprite>(null);
+  const sweepRef = useRef<THREE.Sprite>(null);
+  const grpRef = useRef<THREE.Group>(null);
+  const haloTex = useMemo(createLuxuryStarHaloTexture, []);
+  const colorRef = useRef(new THREE.Color(TREE_THEMES[themeId].ribbonGold));
+  const syncedRef = useRef(false);
+
+  const isPortrait = size.width > 0 && size.height > size.width * 1.1;
+  const fontSize = isPortrait ? 1.05 : 1.3;
+  const maxWidth = isPortrait ? 8.2 : 11;
+  // 估算字幅（DancingScript 连笔花体平均字宽 ≈ 0.44em）
+  const textHalfW = Math.min(maxWidth, 'Merry Christmas'.length * fontSize * 0.44) * 0.5;
+
+  useEffect(() => () => haloTex.dispose(), [haloTex]);
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const t = elapsedRef.current;
+    const scatter = scatterRef.current;
+    const theme = TREE_THEMES[themeId];
+    colorRef.current.lerp(SCRATCH_COLOR.set(theme.ribbonGold), 1 - Math.exp(-4.2 * dt));
+
+    const writeP = clamp01((t - WRITE_START) / (WRITE_END - WRITE_START));
+    const sweepP = clamp01((t - WRITE_END) / (SWEEP_END - WRITE_END));
+    const show = t >= WRITE_START - 0.05;
+    const scatterDim = 1 - scatter * 0.85;
+
+    if (grpRef.current) grpRef.current.visible = show;
+    if (!show) return;
+
+    const main = mainTextRef.current;
+    if (main) {
+      // clipRect 从左至右揭示：模拟星尘挥毫书写
+      const revealW = textHalfW * 2 * writeP + 0.02;
+      main.clipRect = [-textHalfW - 0.1, -fontSize, -textHalfW - 0.1 + revealW, fontSize];
+      main.fillOpacity = (0.92 + sweepP * 0.08) * scatterDim;
+      const mat = (main as unknown as { material?: THREE.Material & { color?: THREE.Color } }).material;
+      if (mat?.color) mat.color.copy(colorRef.current);
+      if (!syncedRef.current && writeP > 0) {
+        main.sync?.();
+        syncedRef.current = true;
+      }
+    }
+
+    const sub = subTextRef.current;
+    if (sub) {
+      sub.fillOpacity = easeOutCubic(sweepP) * 0.82 * scatterDim;
+    }
+
+    // 金色笔锋光斑：书写期间沿字幅前缘移动，微微上下颤动
+    if (penRef.current) {
+      const writing = writeP > 0.001 && writeP < 0.999;
+      penRef.current.visible = writing && scatter < 0.5;
+      if (writing) {
+        penRef.current.position.set(
+          -textHalfW + textHalfW * 2 * writeP,
+          Math.sin(t * 9.5) * 0.06,
+          0.12,
+        );
+        const ps = 0.5 + Math.sin(t * 14) * 0.1;
+        penRef.current.scale.set(ps, ps, 1);
+        (penRef.current.material as THREE.SpriteMaterial).color.copy(colorRef.current);
+      }
+    }
+
+    // 香槟金扫光：书写完成后一道柔光横扫全字
+    if (sweepRef.current) {
+      const sweeping = sweepP > 0.001 && sweepP < 0.999;
+      sweepRef.current.visible = sweeping && scatter < 0.5;
+      if (sweeping) {
+        sweepRef.current.position.set(
+          THREE.MathUtils.lerp(-textHalfW - 0.6, textHalfW + 0.6, sweepP),
+          0,
+          0.1,
+        );
+        const env = Math.sin(sweepP * Math.PI);
+        sweepRef.current.scale.set(1.1, fontSize * 2.1, 1);
+        (sweepRef.current.material as THREE.SpriteMaterial).opacity = env * 0.5;
+      }
+    }
+  });
+
+  return (
+    <group ref={grpRef} position={[0, 2.6, -6.5]} visible={false}>
+      <Billboard>
+        <Text
+          ref={mainTextRef as never}
+          font={SCRIPT_FONT_URL}
+          fontSize={fontSize}
+          maxWidth={maxWidth}
+          textAlign="center"
+          anchorX="center"
+          anchorY="middle"
+          color={TREE_THEMES[themeId].ribbonGold}
+          fillOpacity={0}
+          outlineWidth={0.012}
+          outlineColor="#FFF6DC"
+          outlineOpacity={0.35}
+        >
+          Merry Christmas
+        </Text>
+        <Text
+          ref={subTextRef as never}
+          fontSize={isPortrait ? 0.24 : 0.3}
+          maxWidth={maxWidth}
+          textAlign="center"
+          anchorX="center"
+          anchorY="middle"
+          position={[0, -fontSize * 0.92, 0]}
+          color="#FFF2D8"
+          fillOpacity={0}
+          letterSpacing={0.12}
+        >
+          {`✦ 2026 → 2027 · To ${recipientName} ✦`}
+        </Text>
+        <sprite ref={penRef} visible={false}>
+          <spriteMaterial
+            map={haloTex}
+            color="#FFE49E"
+            transparent
+            opacity={0.9}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </sprite>
+        <sprite ref={sweepRef} visible={false}>
+          <spriteMaterial
+            map={haloTex}
+            color="#FFF3CC"
+            transparent
+            opacity={0}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+            toneMapped={false}
+          />
+        </sprite>
+      </Billboard>
+    </group>
+  );
+}
 
 /* ------------------------------------------------------------------ */
 /* 时间轴与 30 米通天巨树比例常量（高 9.6 / 哥特修长 2.3:1 圣殿比例）      */
@@ -340,6 +506,8 @@ const TREE_PARTICLE_VERTEX = /* glsl */ `
     float dist = max(1.6, -mvPosition.z);
     float sizeScale = 1.0 + highlight * 0.58 + scatterSmooth * 0.22 + ribbonWave * 0.16 + showBoost * 0.2;
     gl_PointSize = clamp(aSize * sizeScale * (212.0 / dist) * uDpr, 1.5 * uDpr, 32.0 * uDpr);
+    // 闪屏治理：星海穿越时粒子可能贴近镜头，2.6m 内平滑淡出防整屏白闪
+    vAlpha *= smoothstep(0.6, 2.6, -mvPosition.z);
   }
 `;
 
@@ -616,6 +784,11 @@ function SingleSpiralRibbon({
       }),
     [pinpointTex],
   );
+
+  // 闪屏治理：碎钻尾迹贴近镜头时平滑隐退，杜绝巨型高亮片经 Bloom 扩散成整屏白闪
+  useEffect(() => {
+    applyNearCameraFade(sparkMat, 1.4, 3.4);
+  }, [sparkMat]);
 
   useEffect(() => {
     return () => {
@@ -2420,6 +2593,7 @@ export default function ChristmasTreeStage3D() {
       />
 
       <TreeAtmosphereBackdrop themeId={themeId} />
+      <MerryChristmasBackdrop elapsedRef={elapsedRef} themeId={themeId} scatterRef={scatterRef} />
       <SingleSpiralRibbon elapsedRef={elapsedRef} themeId={themeId} />
       <points geometry={particleGeo} material={particleMat} frustumCulled={false} />
       <PearlGarlands elapsedRef={elapsedRef} themeId={themeId} scatterRef={scatterRef} />

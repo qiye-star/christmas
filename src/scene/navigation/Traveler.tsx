@@ -18,6 +18,7 @@ import type { Waypoint } from './pathGraph';
 import { travelerRuntimePosition, useIslandStore } from '../../state/useIslandStore';
 import { hubRuntime } from '../hubRuntime';
 import { triggerSeaRipple } from '../environment/seaRipple';
+import { applyNearCameraFade } from '../environment/nearCameraFade';
 import { createPinpointStarTexture } from '../../scenes/treeTextures';
 
 const FOOTPRINT_COUNT = 36;
@@ -212,6 +213,12 @@ export default function Traveler() {
     }
     scratchScale.set(1, 1, 1);
   }, [scratchMatrix, scratchPosition, scratchQuaternion, scratchScale]);
+
+  useEffect(() => {
+    if (pathPreviewMatRef.current) {
+      applyNearCameraFade(pathPreviewMatRef.current, 1.6, 3.6);
+    }
+  }, []);
 
   useEffect(() => {
     if (!isWalking || walkWaypoints.length === 0) {

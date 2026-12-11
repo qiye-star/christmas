@@ -14,8 +14,10 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { TREE_THEMES } from './treeTheaterStore';
 import type { TreeThemeId } from './treeTheaterStore';
+import { nearCameraFadeScale } from '../scene/environment/nearCameraFade';
 
 const TREE_BASE_Y = -4.25;
+const RING_CENTER = new THREE.Vector3(0, TREE_BASE_Y - 0.14, 0);
 const SCRATCH_COL = new THREE.Color();
 
 function createSeededRandom(seed: number): () => number {
@@ -96,7 +98,7 @@ function IgnitionPulseRings({
     };
   }, [ringMats, tapRingMat]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const safeDt = Math.min(delta, 0.05);
     const t = elapsedRef.current;
     const theme = TREE_THEMES[themeId];
@@ -110,6 +112,12 @@ function IgnitionPulseRings({
       if (tapAgeRef.current > 1.5) tapAgeRef.current = -1;
     }
 
+    // 光环扩张掠过镜头附近时按「到环带距离」平滑隐退，杜绝加色亮环贴脸引发整屏白闪
+    const ringCenter = RING_CENTER;
+    const camDist = state.camera.position.distanceTo(ringCenter);
+    const bandFade = (worldRadius: number) =>
+      nearCameraFadeScale(Math.abs(camDist - worldRadius), 0.5, 1.6);
+
     for (let k = 0; k < 3; k += 1) {
       const mesh = ringRefs.current[k];
       const mat = ringMats[k];
@@ -121,9 +129,10 @@ function IgnitionPulseRings({
       }
       const p = age / 1.8;
       mesh.visible = true;
-      mesh.scale.setScalar(0.35 + easeOutCubic(p) * 5.2);
+      const scale = 0.35 + easeOutCubic(p) * 5.2;
+      mesh.scale.setScalar(scale);
       mat.color.set(k === 0 ? theme.ribbonGold : theme.ribbonAccent).multiplyScalar(1.5);
-      mat.opacity = (1 - easeOutCubic(p)) * (0.85 - k * 0.16);
+      mat.opacity = (1 - easeOutCubic(p)) * (0.85 - k * 0.16) * bandFade(scale);
     }
 
     if (tapRingRef.current) {
@@ -132,9 +141,10 @@ function IgnitionPulseRings({
       } else {
         const p = tapAgeRef.current / 1.5;
         tapRingRef.current.visible = true;
-        tapRingRef.current.scale.setScalar(0.6 + easeOutCubic(p) * 6.0);
+        const scale = 0.6 + easeOutCubic(p) * 6.0;
+        tapRingRef.current.scale.setScalar(scale);
         tapRingMat.color.set(theme.ribbonGold).multiplyScalar(1.4);
-        tapRingMat.opacity = (1 - easeOutCubic(p)) * 0.65;
+        tapRingMat.opacity = (1 - easeOutCubic(p)) * 0.65 * bandFade(scale);
       }
     }
   });
@@ -248,7 +258,7 @@ function SkyMeteors({
     );
   };
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const safeDt = Math.min(delta, 0.05);
     if (fireworkToken !== lastTokenRef.current) {
       lastTokenRef.current = fireworkToken;
@@ -285,7 +295,13 @@ function SkyMeteors({
       const p = m.age / m.life;
       const fade = Math.sin(p * Math.PI);
       scratchPos.copy(m.origin).addScaledVector(dir, m.age * m.speed);
-      scratchScale.set(fade * 0.85, 0.6 + fade * 0.8, fade * 0.85);
+      // 流星掠过镜头近旁时平滑收缩隐退，防止加色亮尾迹贴脸白闪
+      const nearFade = nearCameraFadeScale(
+        scratchPos.distanceTo(state.camera.position),
+        1.5,
+        4.0,
+      );
+      scratchScale.set(fade * 0.85 * nearFade, (0.6 + fade * 0.8) * nearFade, fade * 0.85 * nearFade);
       scratchMat.compose(scratchPos, quat, scratchScale);
       mesh.setMatrixAt(i, scratchMat);
     }
@@ -432,7 +448,13 @@ function BaseStarlightTrain({
         const p = s.age / s.life;
         const size = (0.55 + p * 1.35) * (1 - p);
         scratchPos.set(s.x, s.y + p * 0.72, s.z);
-        scratchScale.setScalar(size);
+        // 开场低机位贴近小火车轨道：烟团近相机时平滑隐退防白闪
+        const nearFade = nearCameraFadeScale(
+          scratchPos.distanceTo(state.camera.position),
+          0.8,
+          2.2,
+        );
+        scratchScale.setScalar(size * nearFade);
         scratchMat.compose(scratchPos, scratchQuat, scratchScale);
         smMesh.setMatrixAt(i, scratchMat);
       }
@@ -704,7 +726,13 @@ function FloatingSkyLanterns({ lanternToken }: { lanternToken: number }) {
         Math.sin(angle) * r + Math.cos(t * 0.7 + it.phase) * 0.22,
       );
       node.rotation.z = Math.sin(t * 1.4 + it.phase) * 0.08;
-      node.scale.setScalar(Math.max(0.001, it.scale * popIn * fadeTop));
+      // 孔明灯升空可能掠过巡航机位：近相机平滑收缩隐退，防 HDR 灯芯贴脸白闪
+      const nearFade = nearCameraFadeScale(
+        node.position.distanceTo(state.camera.position),
+        1.0,
+        2.6,
+      );
+      node.scale.setScalar(Math.max(0.001, it.scale * popIn * fadeTop * nearFade));
     }
   });
 

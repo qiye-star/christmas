@@ -430,9 +430,12 @@ const CLOUD_VERTEX = /* glsl */ `
     p.x += cos(uTime * 0.2 + aPhase * 1.3) * 0.16;
     p.z += sin(uTime * 0.18 + aPhase * 0.9) * 0.16;
     vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
-    gl_PointSize = clamp(aSize * (1100.0 / max(0.1, -mvPosition.z)), 24.0, 240.0);
+    float dist = max(0.5, -mvPosition.z);
+    gl_PointSize = clamp(aSize * (1100.0 / dist), 24.0, 240.0);
     gl_Position = projectionMatrix * mvPosition;
-    vAlpha = 0.55 + 0.45 * sin(uTime * 0.5 + aPhase);
+    // 云朵 sprite 最大 240px：贴近镜头时平滑隐退，防止加色叠加经 Bloom 扩散成整屏白闪
+    float nearFade = smoothstep(2.5, 7.0, dist);
+    vAlpha = (0.55 + 0.45 * sin(uTime * 0.5 + aPhase)) * nearFade;
     vWarm = aWarm;
   }
 `;

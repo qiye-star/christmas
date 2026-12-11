@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { playSkyTrainWhistleSfx } from '../../audio/theaterSfx';
 import { useIslandStore } from '../../state/useIslandStore';
 import { hubRuntime } from '../hubRuntime';
+import { nearCameraFadeScale } from './nearCameraFade';
 
 const TRACK_RADIUS_X = 13.4;
 const TRACK_RADIUS_Z = 12.6;
@@ -146,7 +147,13 @@ export default function SkyStarlightTrain() {
         const p = s.age / s.life;
         const sc = (0.55 + p * 1.55) * (1 - p);
         scratchPos.set(s.x, s.y + p * 0.95, s.z);
-        scratchScale.setScalar(Math.max(0.001, sc));
+        // 烟团贴近镜头时平滑收缩隐退，避免加色高亮球经 Bloom 扩散成整屏白闪
+        const nearFade = nearCameraFadeScale(
+          scratchPos.distanceTo(state.camera.position),
+          1.2,
+          3.0,
+        );
+        scratchScale.setScalar(Math.max(0.001, sc * nearFade));
         scratchMat.compose(scratchPos, scratchQuat, scratchScale);
         smMesh.setMatrixAt(i, scratchMat);
       }

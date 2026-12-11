@@ -18,6 +18,7 @@ import {
   playGachaGlassKnockSfx,
   playGachaSsrUpgradeSfx,
 } from '../audio/theaterSfx';
+import { applyNearCameraFade } from '../scene/environment/nearCameraFade';
 import {
   createLuxuryStarHaloTexture,
   createPinpointStarTexture,
@@ -2566,6 +2567,7 @@ function HeroDispensedCapsule3D({
 
 function CosmicStardust3D() {
   const dustRef = useRef<THREE.Points>(null);
+  const dustMatRef = useRef<THREE.PointsMaterial>(null);
   const starTex = useMemo(createPinpointStarTexture, []);
 
   const { dustGeo, seeds } = useMemo(() => {
@@ -2586,6 +2588,9 @@ function CosmicStardust3D() {
   }, []);
 
   useEffect(() => {
+    if (dustMatRef.current) {
+      applyNearCameraFade(dustMatRef.current, 1.6, 3.6);
+    }
     return () => {
       starTex.dispose();
       dustGeo.dispose();
@@ -2615,6 +2620,7 @@ function CosmicStardust3D() {
   return (
     <points ref={dustRef} geometry={dustGeo} frustumCulled={false}>
       <pointsMaterial
+        ref={dustMatRef}
         map={starTex}
         color="#FFEEC2"
         size={0.14}

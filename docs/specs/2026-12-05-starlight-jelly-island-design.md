@@ -328,3 +328,61 @@ export interface ModelAssetSpec {
 - `public/assets/memories/*.png`：拍立得回忆插画卡片底图（对应 `giftConfig.memories[].imageUrl`）；
 - `public/assets/postcard-bg.png`：2027 登岛纪念明信片与运势签海报背景纹理；
 - `public/assets/sky-backdrop.png`：可选静态星云/远景辅助贴图。
+
+## §8 水晶球序幕与「穿球入境」过渡契约
+
+### 8.1 决策与资产许可
+- **决定**：正常访问首页时，先展示复刻 `ektogamat/christmas-threejs`（MIT）的 3D 圣诞水晶球序幕，点击后穿越水晶球进入果冻星岛；`?v=<theater>3d` 直达剧场时跳过序幕。
+- **原因**：用户明确要求「整体和开源项目一样，细节可稍作修改」；原版 `.splat` 高斯泼溅世界（LumaWorld）体积大且移动端兼容性差，予以剔除，其余资产与技术 1:1 保留。
+- **资产清单与许可**（落盘于 `public/globe/`）：
+
+| 文件 | 来源 | 许可 | 用途 |
+| :--- | :--- | :--- | :--- |
+| `snowglobe-transformed.glb`（653 KB） | Sketchfab 作者 MMKH | CC-BY-4.0（页脚与 README 署名） | 玻璃球体 + 金属底座几何 |
+| `epic.jpg`（380 KB） | Blockade Labs（原仓库） | MIT 仓库内资产 | 球内全景世界贴图 |
+| `background_hdr.exr`（450 KB） | 原仓库 | MIT | 环境反射光照 |
+| `DancingScript-VariableFont_wght.ttf`（130 KB） | Google Fonts | OFL | 球内祝福与圣诞树花体字 |
+
+### 8.2 序幕状态机契约（`src/scenes/prologueStore.ts`）
+```ts
+type ProloguePhase = 'outside' | 'diving' | 'inside' | 'warping' | 'done';
+interface PrologueState {
+  phase: ProloguePhase;      // 初始 'outside'
+  skipped: boolean;          // ?v=xxx 直达时置 true 且 phase='done'
+  beginDive(): void;         // 仅 phase==='outside' && !skipped 时生效
+  setPhase(p: ProloguePhase): void;
+  skip(): void;              // hubRuntime.paused=false; skipped=true; phase='done'
+  finish(): void;            // hubRuntime.paused=false; phase='done'（交棒主岛开场）
+}
+```
+- 阶段时长契约：`diving` 1.8s（gsap `power3.inOut`，相机 `[0,0,5]→[0.1,0.25,0.1]`，FOV `65→95`）→ `inside` 驻留 1.7s（烟花 + 祝福字 + 星门在 45% 后渐亮）→ `warping` 1.25s（相机 z `0.1→-0.82` 三次方加速冲入星门，FOV `95→118`）→ `done`。
+- 白纱转场：`warping` 开始后 520ms 暖金白纱升起（0.62s easeIn）；`done` 后 420ms 白纱在主岛 2.0s 高空俯冲开场中褪去（1.15s easeOut）。
+- 序幕激活期间 `hubRuntime.paused=true` 且主岛群组 `visible=false`（显存常驻不销毁）；`PrologueOverlay` 的启程按钮与球面轻点均调用 `startGlobalAmbient('christmas')` 借首次交互解锁移动端音频。
+- 球外互动：自动缓旋（≈原版 autoRotate 0.8）+ 水平拖拽偏航；拖拽位移 > 12px 不触发 `beginDive`。
+
+### 8.3 移动端降档契约
+- `window.innerWidth < 768` 判定移动端：`MeshTransmissionMaterial` `samples 4→2`、`resolution 512→256`；雪花 `2000→1200`；`Environment resolution 512→256`；烟花着色器粒子循环 `64→48`。
+- 玻璃穿透瞬间（`diving` 进度 62% 附近）`thickness 0.9→3.3`、`chromaticAberration 0.06→0.56` 高斯脉冲扰动后回落，模拟「涟漪化开」。
+
+## §9 触控回归与闪屏治理契约
+
+### 9.1 手机端剧场返岛拖拽锁死修复
+- **根因**：`ChristmasTreeStage3D` 的第二个 `<OrbitControls makeDefault>` 卸载时，three-stdlib `dispose()` 将 `gl.domElement.style.touchAction` 清空，手机浏览器接管滑动并派发 `pointercancel`，主岛 OrbitControls 失效。
+- **契约**：
+  1. `CameraRig` 在 `paused` 由 `true→false`（返岛）时同步执行 `gl.domElement.style.touchAction='none'` 并 `controls.update()`；
+  2. `CameraRig` 捕获阶段 `pointerdown/wheel` 监听的 `useEffect` 依赖数组补齐 `paused`，回撤运镜期间用户首次触摸立即中断回撤并交还控制权；
+  3. 全局 CSS `canvas { touch-action: none }` 维持不变，作为第二道防线。
+
+### 9.2 闪屏（偶发整屏白闪）治理
+- **根因**：`AdditiveBlending` 雪花/星尘粒子漂移到距相机 < 1.2m 时被透视放大为巨型高亮片，经 Bloom `mipmapBlur` 扩散成整屏白闪；剧场切换时亮粉过渡幕与 `toneMappingExposure` 跳变叠加。
+- **契约**：
+  1. 各剧场粒子着色器统一加入近相机淡出：`alpha *= smoothstep(0.35, 1.2, -mvPosition.z)`，并钳制单粒子 HDR 亮度上限；
+  2. `sceneTransitioning` 过渡幕改为深午夜暗星纱（中心透明、边缘 `rgba(6,8,20,0.9)`），替换原亮粉白渐变；
+  3. 剧场舞台的 `toneMappingExposure` 在挂载首帧一次性设置，卸载时还原，禁止逐帧写入。
+
+## §10 圣诞树「Merry Christmas」花体书写契约
+
+- **决定**：在圣诞树剧场 `PHASE3`（4.8–8.2s 粒子瀑布成型）期间，于树身后方浮现 `Merry Christmas` 花体字与副标。
+- **空间契约**：文字组位于 `[0, 2.6, -6.5]`（树后 6.5m），`Billboard` 始终面向相机；竖屏 `fontSize 1.05 / maxWidth 8.2`，横屏 `fontSize 1.3 / maxWidth 11`；副标 `✦ 2026 → 2027 · To {recipientName} ✦` 使用 `useProfileNamesStore` 动态字段。
+- **动效契约**：5.6–7.4s 通过 troika `Text` 的 `fillOpacity` + 自定义 `clipRect`（从左至右 0→1）模拟星尘挥毫书写，笔锋前缘挂一枚金色光斑 sprite；7.4–8.2s 全字扫过一道香槟金高光（`outlineWidth` 脉冲 + 光斑横扫）；字体复用 `public/globe/DancingScript-VariableFont_wght.ttf`。
+- **主题联动**：字色取 `TREE_THEMES[themeId].ribbonGold`，切换主题时 0.6s 阻尼过渡；`scattered`（星海绽放）时文字 `fillOpacity` 淡出至 0.15，回归后恢复。

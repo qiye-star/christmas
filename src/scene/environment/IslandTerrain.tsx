@@ -18,6 +18,7 @@ import { PATH_NODES, findPath } from '../navigation/pathGraph';
 import type { LandmarkId } from '../navigation/pathGraph';
 import { travelerRuntimePosition, useIslandStore } from '../../state/useIslandStore';
 import { triggerSeaRipple } from './seaRipple';
+import { applyNearCameraFade } from './nearCameraFade';
 import { createSeabedTerrainGeometry, terrainHeightAt, WATER_LEVEL } from './seabedField';
 import { sampleOceanWaveAt } from './oceanWaves';
 import { createClayPineGeometries } from '../geometry/pineGeometry';
@@ -1507,19 +1508,19 @@ function MiniatureHubTree() {
     return geo;
   }, []);
 
-  const particleMaterial = useMemo(
-    () =>
-      new THREE.PointsMaterial({
-        size: 0.095,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.92,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        toneMapped: false,
-      }),
-    [],
-  );
+  const particleMaterial = useMemo(() => {
+    const mat = new THREE.PointsMaterial({
+      size: 0.095,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    applyNearCameraFade(mat, 1.2, 3.0);
+    return mat;
+  }, []);
 
   const coreMaterial = useMemo(
     () =>

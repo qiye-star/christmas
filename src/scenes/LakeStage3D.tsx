@@ -15,6 +15,7 @@ import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { playLakeLanternSfx } from '../audio/theaterSfx';
 import { giftConfig } from '../config/giftConfig';
+import { applyNearCameraFade } from '../scene/environment/nearCameraFade';
 import { useIslandStore } from '../state/useIslandStore';
 import {
   createLuxuryStarHaloTexture,
@@ -1234,6 +1235,7 @@ function HeroLaunchingLantern3D({
 
 function LakeStarEmbers3D() {
   const ptsRef = useRef<THREE.Points>(null);
+  const ptsMatRef = useRef<THREE.PointsMaterial>(null);
   const starTex = useMemo(createPinpointStarTexture, []);
 
   const { geo, seeds } = useMemo(() => {
@@ -1254,6 +1256,9 @@ function LakeStarEmbers3D() {
   }, []);
 
   useEffect(() => {
+    if (ptsMatRef.current) {
+      applyNearCameraFade(ptsMatRef.current, 2.0, 4.6);
+    }
     return () => {
       starTex.dispose();
       geo.dispose();
@@ -1285,6 +1290,7 @@ function LakeStarEmbers3D() {
   return (
     <points ref={ptsRef} geometry={geo} frustumCulled={false}>
       <pointsMaterial
+        ref={ptsMatRef}
         map={starTex}
         color="#FFEAB2"
         size={0.18}

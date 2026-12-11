@@ -15,6 +15,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import type { ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import ModelSlot from '../scene/components/ModelSlot';
+import { applyNearCameraFade } from '../scene/environment/nearCameraFade';
 import { useIslandStore } from '../state/useIslandStore';
 import {
   createCinemaBokehTexture,
@@ -1401,6 +1402,7 @@ const BOKEH_COUNT = 14;
 
 function PolarPostAtmosphere3D() {
   const snowRef = useRef<THREE.Points>(null);
+  const snowMatRef = useRef<THREE.PointsMaterial>(null);
   const bokehRef = useRef<THREE.Points>(null);
   const meteorRef = useRef<THREE.Mesh>(null);
   const meteorAgeRef = useRef(-1);
@@ -1446,6 +1448,9 @@ function PolarPostAtmosphere3D() {
   }, []);
 
   useEffect(() => {
+    if (snowMatRef.current) {
+      applyNearCameraFade(snowMatRef.current, 1.8, 4.2);
+    }
     return () => {
       snowTex.dispose();
       bokehTex.dispose();
@@ -1520,6 +1525,7 @@ function PolarPostAtmosphere3D() {
 
       <points ref={snowRef} geometry={snowGeo} frustumCulled={false}>
         <pointsMaterial
+          ref={snowMatRef}
           map={snowTex}
           color="#F5FAFF"
           size={0.12}
